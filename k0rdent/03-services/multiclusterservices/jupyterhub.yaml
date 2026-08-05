@@ -27,6 +27,12 @@
 #     Requires a Group Membership mapper on the client emitting a `groups` claim with short names
 #     (Full group path OFF) — see 03-services/keycloak/ §6. Without it `allowed_groups` matches
 #     nothing and EVERY login is denied.
+#     NOTHING EXTRA TO INSTALL: the z2jh hub image (quay.io/jupyterhub/k8s-hub:4.3.5) already bundles
+#     oauthenticator (17.4.0) and pre-registers `generic-oauth` as an entrypoint — verified in the
+#     running pod. There is no `hub.extraPip` value in this chart; the chart's values.schema.json sets
+#     additionalProperties:false on `hub`, so adding one makes Helm reject the release outright
+#     ("Additional property extraPip is not allowed"), which via Sveltos just looks like a stuck MCS.
+#     To add a package the image lacks, build a derived image and set hub.image.name/tag.
 #     Redirect URI to register on the Keycloak client:  https://${JUPYTERHUB_FQDN}/hub/oauth_callback
 #     Keycloak is served under the relative path **/auth**, so ${KEYCLOAK_ISSUER} ends in
 #     /auth/realms/<realm> — leaving out /auth yields 404s on the authorize/token endpoints.
@@ -55,6 +61,18 @@ spec:
         namespace: jupyterhub
         values: |
           jupyterhub:
+            # ── 1. No second entry point: route ONLY through the shared Traefik Ingress ─────────
+            proxy:
+              service:
+                type: ClusterIP
+            # ── 2. TLS: shared Traefik wildcard default cert — no secret, no ingress tls: block ──
+            ingress:
+              enabled: true
+              ingressClassName: traefik
+              annotations:
+                traefik.ingress.kubernetes.io/router.entrypoints: websecure
+              hosts:
+                - ${JUPYTERHUB_FQDN}
             # ── 3. AuthN/AuthZ: Keycloak OIDC, membership-driven ──────────────────────────────
             hub:
               config:
@@ -73,24 +91,25 @@ spec:
                     - profile
                     - email
                   username_claim: preferred_username
-                  claim_groups_key: groups        # where to read groups from in the userinfo response
+                  # manage_groups MUST be true whenever allowed_groups, admin_groups or
+                  # auth_state_groups_key is set — oauthenticator's @observe validator raises
+                  # "requires ... manage_groups to also be set" and the hub CrashLoopBackOffs.
+                  # It is also load-bearing, not just a switch: check_allowed() gates the group
+                  # test on `self.manage_groups and self.allowed_groups`, so without it the group
+                  # check is skipped and every user falls through to "not allowed".
+                  # Side effect to know: JupyterHub group membership becomes a mirror of the OIDC
+                  # claim and is re-synced on every login — do not manage groups in the Hub UI.
+                  manage_groups: true
+                  # Where to read groups from. `oauth_user` is OAuthenticator.user_auth_state_key,
+                  # so this reads the `groups` claim out of the userinfo response.
+                  # (The older `claim_groups_key: groups` is equivalent — it expands to exactly this
+                  # string — but is deprecated since oauthenticator 17.0 and logs a warning each start.)
+                  auth_state_groups_key: oauth_user.groups
                   allowed_groups:                 # membership in ANY of these = allowed to log in
                     - ${KEYCLOAK_STUDENTS_GROUP}
                     - ${KEYCLOAK_RESEARCHERS_GROUP}
-                    - ${KEYCLOAK_ADMINS_GROUP}    # admins must be here too — see the note above
+                    - ${KEYCLOAK_ADMINS_GROUP}    # admins must be here too
                   admin_groups:
                     - ${KEYCLOAK_ADMINS_GROUP}    # membership here = Hub admin
                 Authenticator:
                   auto_login: false               # keep the landing page so the local admin can still be reached
-            # ── 1. No second entry point: route ONLY through the shared Traefik Ingress ─────────
-            proxy:
-              service:
-                type: ClusterIP
-            # ── 2. TLS: shared Traefik wildcard default cert — no secret, no ingress tls: block ──
-            ingress:
-              enabled: true
-              ingressClassName: traefik
-              annotations:
-                traefik.ingress.kubernetes.io/router.entrypoints: websecure
-              hosts:
-                - ${JUPYTERHUB_FQDN}

@@ -224,9 +224,16 @@ For **each** client (`jupyterhub` and `msr`):
 | Name | `groups` |
 | Token Claim Name | `groups` |
 | Full group path | **OFF** |
-| Add to ID token / access token / userinfo | **ON** (all three) |
+| Add to userinfo | **ON** ← the one that actually matters (see below) |
+| Add to ID token / Add to access token | **ON** |
 
 **Save.**
+
+**Add to userinfo** is the critical toggle. JupyterHub reads groups via
+`auth_state_groups_key: oauth_user.groups`, and `oauth_user` is where oauthenticator stores the
+**userinfo response** — so with that toggle off, the claim can be present in both tokens and
+JupyterHub will still see no groups and refuse every login. MSR reads its `oidc_groups_claim` from the
+userinfo response too. The token toggles are harmless and useful for debugging.
 
 `Full group path: OFF` matters — it makes the claim carry short names (`researchers`) rather than
 paths (`/researchers`), which is what `allowed_groups`, `admin_groups` and `oidc_admin_group` are

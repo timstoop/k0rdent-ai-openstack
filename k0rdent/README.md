@@ -644,7 +644,9 @@ registry volume for the whole PoC up front, because growing it later means a mig
 | TLS cert errors (any service) | wrong SAN/CN, chain missing, or Traefik not reloaded | verify `wildcard-tls` in `traefik` ns is `*.${SERVICES_BASE_DOMAIN}` incl. full chain; `curl -v https://<svc>.${SERVICES_BASE_DOMAIN}` |
 | A service answers on its own external IP | its chart still defaults to `LoadBalancer`/its own proxy | `kubectl get svc -A --field-selector spec.type=LoadBalancer` — only `traefik` should be listed |
 | Any Keycloak endpoint 404s | the `/auth` relative path was omitted | issuer must be `https://${KEYCLOAK_FQDN}/auth/realms/<realm>`; check with `curl .../.well-known/openid-configuration` |
-| JupyterHub denies every OIDC login | no `groups` claim, so `allowed_groups` matches nothing | add the Group Membership mapper to the client (Keycloak README §6); check with **Client scopes → Evaluate** |
+| JupyterHub denies every OIDC login | no `groups` claim, so `allowed_groups` matches nothing | add the Group Membership mapper to the client with **Add to userinfo ON** (Keycloak README §6); check with **Client scopes → Evaluate** |
+| Hub pod `CrashLoopBackOff` with `ValueError: ... requires GenericOAuthenticator.manage_groups to also be set` | `allowed_groups` / `admin_groups` / `auth_state_groups_key` set without `manage_groups` | set `manage_groups: true` — oauthenticator ≥17 refuses to start otherwise, and `check_allowed()` skips the group test without it |
+| Hub logs `claim_groups_key is deprecated since OAuthenticator 17.0` | using the pre-17 spelling | harmless, but use `auth_state_groups_key: oauth_user.groups` instead |
 | MSR onboards users but nobody is admin | same missing `groups` claim, or `oidc_admin_group` ≠ the Keycloak group name | compare `KEYCLOAK_ADMINS_GROUP` against the group in the token (`full.path=false` → short names) |
 | MSR OIDC redirect fails | redirect URI not registered on the Keycloak client | must be exactly `https://${MSR_FQDN}/c/oidc/callback` |
 | `docker login` to MSR rejects the Keycloak password | expected under OIDC — the CLI can't redirect | use the CLI secret from the user's MSR profile page |
