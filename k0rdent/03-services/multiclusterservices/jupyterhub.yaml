@@ -1,0 +1,96 @@
+# MultiClusterService (MCS) — JupyterHub, from the MANAGEMENT cluster.
+#
+# WHERE this is applied:  the MANAGEMENT cluster (KUBECONFIG=kubeconfigs/management), NOT the child.
+# WHAT it does:           selects the labeled child cluster(s) and pushes the `jupyterhub` ServiceTemplate
+#                         into the `jupyterhub` namespace on each (via k0rdent/Sveltos).
+#
+# ── Same three rules as every other service in this stack ─────────────────────────────────────────
+#
+#  1. TRAEFIK, NOT JUPYTERHUB'S OWN PROXY LOADBALANCER.
+#     z2jh defaults `proxy.service.type` to LoadBalancer, which asks OpenStack Octavia for a second
+#     public entry point that bypasses Traefik entirely (plain HTTP, no auth in front). We pin it to
+#     ClusterIP and expose JupyterHub only through the shared Traefik Ingress.
+#     We also do NOT bundle the Traefik the catalog example ships with — it would bind hostPort 80/443
+#     and collide with the shared Traefik DaemonSet.
+#
+#  2. WILDCARD CERT. The Ingress carries no `tls:` block and no per-service Secret: Traefik's
+#     websecure entrypoint runs with `--entryPoints.websecure.http.tls=true` and terminates HTTPS
+#     with its default certificate, the `wildcard-tls` Secret (*.${SERVICES_BASE_DOMAIN}) in `traefik`.
+#
+#  3. KEYCLOAK AS THE IDENTITY PROVIDER (replaces NativeAuthenticator).
+#     GenericOAuthenticator against the shared realm, so one Keycloak account logs a user into
+#     JupyterHub, MSR, and anything added later. Access is driven entirely by Keycloak GROUP
+#     membership — join ${KEYCLOAK_STUDENTS_GROUP} or ${KEYCLOAK_RESEARCHERS_GROUP} to log in, join
+#     ${KEYCLOAK_ADMINS_GROUP} to be a Hub admin. Nothing to change in this file per user.
+#     ${KEYCLOAK_ADMINS_GROUP} is listed in allowed_groups AS WELL AS admin_groups: allowed_groups is
+#     what gets a user through the door and is matched literally, so admin-only membership is refused.
+#     Requires a Group Membership mapper on the client emitting a `groups` claim with short names
+#     (Full group path OFF) — see 03-services/keycloak/ §6. Without it `allowed_groups` matches
+#     nothing and EVERY login is denied.
+#     Redirect URI to register on the Keycloak client:  https://${JUPYTERHUB_FQDN}/hub/oauth_callback
+#     Keycloak is served under the relative path **/auth**, so ${KEYCLOAK_ISSUER} ends in
+#     /auth/realms/<realm> — leaving out /auth yields 404s on the authorize/token endpoints.
+#
+# ── Prerequisites ─────────────────────────────────────────────────────────────────────────────────
+#   Traefik + `wildcard-tls` Ready on the child; Keycloak realm/client bootstrapped; child labeled:
+#     kubectl -n kcm-system label clusterdeployment.k0rdent.mirantis.com <child> group=${CHILD_CLUSTER_GROUP} --overwrite
+#   ServiceTemplate registered once on the management cluster:
+#     helm upgrade --install jupyterhub oci://ghcr.io/k0rdent/catalog/charts/kgst \
+#       --set "chart=jupyterhub:4.3.5" -n kcm-system      # → jupyterhub-4-3-5
+#   DNS: ${JUPYTERHUB_FQDN} A record → the shared Traefik ingress IP.
+#   Use EITHER this MCS OR the ClusterDeployment serviceSpec for JupyterHub — not both.
+#   Docs: https://z2jh.jupyter.org/en/stable/administrator/authentication.html
+apiVersion: k0rdent.mirantis.com/v1beta1
+kind: MultiClusterService
+metadata:
+  name: jupyterhub
+spec:
+  clusterSelector:
+    matchLabels:
+      group: ${CHILD_CLUSTER_GROUP}       # must match the ClusterDeployment's metadata.labels
+  serviceSpec:
+    services:
+      - template: jupyterhub-4-3-5        # catalog ServiceTemplate (helm kgst chart=jupyterhub:4.3.5)
+        name: jupyterhub
+        namespace: jupyterhub
+        values: |
+          jupyterhub:
+            # ── 3. AuthN/AuthZ: Keycloak OIDC, membership-driven ──────────────────────────────
+            hub:
+              config:
+                JupyterHub:
+                  authenticator_class: generic-oauth
+                GenericOAuthenticator:
+                  login_service: Keycloak
+                  client_id: ${JUPYTERHUB_OIDC_CLIENT_ID}
+                  client_secret: ${JUPYTERHUB_OIDC_CLIENT_SECRET}
+                  oauth_callback_url: https://${JUPYTERHUB_FQDN}/hub/oauth_callback
+                  authorize_url: ${KEYCLOAK_ISSUER}/protocol/openid-connect/auth
+                  token_url: ${KEYCLOAK_ISSUER}/protocol/openid-connect/token
+                  userdata_url: ${KEYCLOAK_ISSUER}/protocol/openid-connect/userinfo
+                  scope:
+                    - openid
+                    - profile
+                    - email
+                  username_claim: preferred_username
+                  claim_groups_key: groups        # where to read groups from in the userinfo response
+                  allowed_groups:                 # membership in ANY of these = allowed to log in
+                    - ${KEYCLOAK_STUDENTS_GROUP}
+                    - ${KEYCLOAK_RESEARCHERS_GROUP}
+                    - ${KEYCLOAK_ADMINS_GROUP}    # admins must be here too — see the note above
+                  admin_groups:
+                    - ${KEYCLOAK_ADMINS_GROUP}    # membership here = Hub admin
+                Authenticator:
+                  auto_login: false               # keep the landing page so the local admin can still be reached
+            # ── 1. No second entry point: route ONLY through the shared Traefik Ingress ─────────
+            proxy:
+              service:
+                type: ClusterIP
+            # ── 2. TLS: shared Traefik wildcard default cert — no secret, no ingress tls: block ──
+            ingress:
+              enabled: true
+              ingressClassName: traefik
+              annotations:
+                traefik.ingress.kubernetes.io/router.entrypoints: websecure
+              hosts:
+                - ${JUPYTERHUB_FQDN}

@@ -1,0 +1,44 @@
+# ⚠️ NOT PART OF THE DEPLOYMENT ORDER — kept for the day something actually needs an issuer.
+#
+# Nothing in this stack asks for a certificate to be issued:
+#   - public HTTPS for every service is ONE wildcard cert obtained via a CSR your CA signs by hand
+#     (03-services/tls/), loaded as `wildcard-tls` and used as Traefik's default certificate. No ACME.
+#   - MSR runs with `internalTLS.enabled: false` (chart default), so there is no component mTLS to
+#     issue — and even enabled, the MSR chart's own `certSource: auto` generates those certs itself.
+#   - Keycloak and JupyterHub carry no certificate of their own; Traefik fronts both.
+# Deploying it would add a CRD set plus three controllers that no workload consumes.
+#
+# Bring it back if you switch the wildcard to ACME/DNS-01 (though Traefik can do ACME without
+# cert-manager), enable MSR internalTLS and want cert-manager to issue those certs, or add a service
+# whose chart requires an Issuer/Certificate for its admission webhooks.
+# Rationale in detail: k0rdent/README.md §5.3.
+#
+# MultiClusterService (MCS) — cert-manager, fleet-wide delivery from the MANAGEMENT cluster.
+#
+# WHERE this is applied:  the MANAGEMENT cluster (KUBECONFIG=../kubeconfigs/management), NOT the child.
+# WHAT it does:           selects child clusters by LABEL and pushes the `cert-manager` ServiceTemplate
+#                         to every match (via k0rdent/Sveltos). Fleet-wide analogue of a per-cluster
+#                         ClusterDeployment.spec.serviceSpec.
+#
+# One service per MCS (deploy one by one). The MCS clusterSelector matches labels on the
+# ClusterDeployment's metadata.labels (NOT spec.config.clusterLabels). Label the child first:
+#   kubectl -n kcm-system label clusterdeployment.k0rdent.mirantis.com <child> group=${CHILD_CLUSTER_GROUP} --overwrite
+# Use EITHER this MCS OR the ClusterDeployment serviceSpec for cert-manager — not both.
+#
+# TODO/CONFIRM against k0rdent Enterprise v1.4.0:
+#   - MultiClusterService is CLUSTER-SCOPED (no metadata.namespace) — confirm on your KCM version
+#   - serviceSpec.services[] fields: template / name / namespace / values
+#   Docs: https://docs.k0rdent.io/latest/user/services/  (MultiClusterService)
+apiVersion: k0rdent.mirantis.com/v1beta1
+kind: MultiClusterService
+metadata:
+  name: cert-manager
+spec:
+  clusterSelector:
+    matchLabels:
+      group: ${CHILD_CLUSTER_GROUP}       # must match ClusterDeployment spec.config.clusterLabels
+  serviceSpec:
+    services:
+      - template: cert-manager-1-18-2     # catalog ServiceTemplate (helm kgst chart=cert-manager:1.18.2); confirm exact name
+        name: cert-manager
+        namespace: cert-manager

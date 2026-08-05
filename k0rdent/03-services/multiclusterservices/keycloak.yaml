@@ -1,0 +1,91 @@
+# MultiClusterService (MCS) — Keycloak (identity provider), from the MANAGEMENT cluster.
+#
+# WHERE this is applied:  the MANAGEMENT cluster (KUBECONFIG=../kubeconfigs/management), NOT the child.
+# WHAT it does:           selects the labeled child cluster(s) and pushes the `keycloakx` ServiceTemplate
+#                         into the `keycloak` namespace on each (via k0rdent/Sveltos).
+#
+# Based on the official k0rdent catalog Keycloak example (chart `keycloakx`), adapted for this repo:
+#   - selector + hostname + admin creds come from .env via envsubst
+#   - exposed through the SHARED Traefik (§1); HTTPS via Traefik's wildcard default cert (no per-svc secret)
+#
+# The MCS clusterSelector matches labels on the ClusterDeployment's metadata.labels
+# (NOT spec.config.clusterLabels). Label the child first:
+#   kubectl -n kcm-system label clusterdeployment.k0rdent.mirantis.com <child> group=${CHILD_CLUSTER_GROUP} --overwrite
+# Use EITHER this MCS OR the ClusterDeployment serviceSpec for Keycloak — not both.
+#
+# ServiceTemplate referenced (register once from the k0rdent catalog before applying this MCS):
+#   helm upgrade --install keycloakx oci://ghcr.io/k0rdent/catalog/charts/kgst \
+#     --set "chart=keycloakx:7.2.2" -n kcm-system   # → keycloakx-7-2-2
+#
+# ${KEYCLOAK_FQDN} comes from .env (rendered by envsubst); its DNS A record must resolve to the shared
+# Traefik ingress IP — read it live: `kubectl -n traefik get svc traefik`.
+# TLS is served by Traefik's WILDCARD default cert (wildcard-tls, *.${SERVICES_BASE_DOMAIN}) — see
+# 03-services/tls/. No per-service cert needed.
+#
+# ⚠️ RELATIVE PATH: this chart serves Keycloak under /auth, so the realm issuer is
+#   https://${KEYCLOAK_FQDN}/auth/realms/<realm>   (verified: without /auth the discovery doc 404s).
+# Everything that federates to Keycloak — MSR, JupyterHub — must use that form. See
+# 03-services/keycloak/ for the realm / client / group / user bootstrap.
+#
+# TODO/CONFIRM against k0rdent Enterprise v1.4.0 + keycloakx 7.2.2:
+#   - MultiClusterService is CLUSTER-SCOPED (no metadata.namespace) — confirm on your KCM version
+#   - keycloakx ingress values schema (rules/tls) — confirm against the chart
+#   - if OAuth redirect URIs come back as http, pin the hostname: add "--hostname=https://${KEYCLOAK_FQDN}"
+#   Docs: https://catalog.k0rdent.io/latest/apps/keycloak/
+apiVersion: k0rdent.mirantis.com/v1beta1
+kind: MultiClusterService
+metadata:
+  name: keycloak
+spec:
+  clusterSelector:
+    matchLabels:
+      group: ${CHILD_CLUSTER_GROUP}       # must match the ClusterDeployment's metadata.labels
+  serviceSpec:
+    services:
+      - template: keycloakx-7-2-2         # catalog ServiceTemplate (helm kgst chart=keycloakx:7.2.2)
+        name: keycloakx
+        namespace: keycloak
+        values: |
+          keycloakx:
+            command:
+              - "/opt/keycloak/bin/kc.sh"
+              - "start"
+              - "--http-port=8080"
+              - "--hostname-strict=false"
+              - "--proxy-headers=xforwarded"   # Traefik terminates TLS at the edge → trust X-Forwarded-* so Keycloak emits https URLs
+            extraEnv: |
+              - name: KEYCLOAK_ADMIN
+                value: "${KEYCLOAK_ADMIN_USER}"
+              - name: KEYCLOAK_ADMIN_PASSWORD
+                value: "${KEYCLOAK_ADMIN_PASSWORD}"
+              - name: JAVA_OPTS_APPEND
+                value: >-
+                  -Djgroups.dns.query=keycloakx-headless
+            # H2 file-based DB backed by a Cinder PVC via StatefulSet volumeClaimTemplate.
+            # Single replica only — do NOT scale beyond 1 with H2.
+            # Switch to PostgreSQL before production or before federating real AD users.
+            volumeClaimTemplates: |
+              - metadata:
+                  name: keycloak-data
+                spec:
+                  accessModes:
+                    - ReadWriteOnce
+                  storageClassName: csi-cinder-sc-retain
+                  resources:
+                    requests:
+                      storage: 2Gi
+            extraVolumeMounts: |
+              - name: keycloak-data
+                mountPath: /opt/keycloak/data
+            # Expose through the shared Traefik. TLS is served by Traefik's WILDCARD default cert
+            # (wildcard-tls) for *.${SERVICES_BASE_DOMAIN} — no per-service secret or ingress tls: needed.
+            ingress:
+              enabled: true
+              ingressClassName: traefik
+              annotations:
+                traefik.ingress.kubernetes.io/router.entrypoints: websecure
+              rules:
+                - host: ${KEYCLOAK_FQDN}
+                  paths:
+                    - path: /
+                      pathType: Prefix

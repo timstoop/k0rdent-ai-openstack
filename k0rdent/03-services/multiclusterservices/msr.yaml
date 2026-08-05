@@ -1,0 +1,134 @@
+# MultiClusterService (MCS) — MSR (Mirantis Secure Registry 4.x, Harbor-based), from the MANAGEMENT cluster.
+#
+# WHERE this is applied:  the MANAGEMENT cluster (KUBECONFIG=kubeconfigs/management), NOT the child.
+# WHAT it does:           selects the labeled child cluster(s) and pushes the `msr` ServiceTemplate
+#                         into the `${MSR_NAMESPACE}` namespace on each (via k0rdent/Sveltos).
+#
+# ── What this file configures (the three things that used to be wrong/missing) ────────────────────
+#
+#  1. TRAEFIK, NOT MSR'S OWN PROXY + LOADBALANCER.
+#     MSR is Harbor. Harbor ships its own `nginx` reverse proxy and, depending on `expose.type`,
+#     its own Service. We set `expose.type: ingress`, which (per the chart's own comment on the
+#     `nginx:` block: "If service exposed via 'ingress', the Nginx will not be used") makes the
+#     chart render NO nginx Deployment and NO extra Service — just a plain Ingress with
+#     `ingressClassName: traefik`, picked up by the shared Traefik DaemonSet in the `traefik` ns.
+#     Verified with `helm template`: components rendered are core / portal / registry / jobservice
+#     (Deployments) + database / redis / trivy (StatefulSets) + one Ingress. No nginx, no LB.
+#
+#  2. WILDCARD CERT — SAME MECHANISM AS EVERY OTHER SERVICE.
+#     `expose.tls.enabled: false` → the Ingress carries NO `tls:` block and NO per-service Secret.
+#     The `traefik.ingress.kubernetes.io/router.entrypoints: websecure` annotation puts the router
+#     on Traefik's websecure entrypoint, which runs with `--entryPoints.websecure.http.tls=true`,
+#     so Traefik terminates HTTPS using its DEFAULT certificate = the `wildcard-tls` Secret
+#     (*.${SERVICES_BASE_DOMAIN}) in the `traefik` namespace. Identical to Keycloak and JupyterHub.
+#     `externalURL` must still be https:// so MSR emits correct docker/token URLs behind the proxy.
+#     NOTE: the chart's default `*.ingress.kubernetes.io/ssl-redirect` annotations survive the merge
+#     (subchart values can't null them out). Harmless — Traefik ignores non-`traefik.` annotations.
+#
+#  3. KEYCLOAK AS THE IDENTITY PROVIDER.
+#     `core.configureUserSettings` is a JSON string the chart base64s into the core Secret as
+#     CONFIG_OVERWRITE_JSON; MSR applies it on every core start. That is the declarative way to set
+#     Harbor's auth mode — there is no `auth_mode` helm value.
+#       - `oidc_endpoint` is the Keycloak REALM issuer. This deployment serves Keycloak under the
+#         relative path **/auth**, so the issuer is  https://<fqdn>/auth/realms/<realm>  — verified:
+#         GET /auth/realms/master/.well-known/openid-configuration → 200 (without /auth → 404).
+#       - `oidc_verify_cert: true` is safe: the wildcard is signed by a publicly trusted CA, so no
+#         custom CA bundle (`caBundleSecretName`) is needed in the MSR containers.
+#       - `offline_access` in the scope is required for MSR to obtain a refresh token.
+#       - Redirect URI to register on the Keycloak client:  https://${MSR_FQDN}/c/oidc/callback
+#
+# ── Order & prerequisites ─────────────────────────────────────────────────────────────────────────
+#   Traefik + `wildcard-tls` Secret Ready on the child  →  Keycloak realm/client bootstrapped
+#   (see 03-services/keycloak/)  →  this MCS. cert-manager is NOT required (see that section's README).
+#
+#   Child must be labeled once:
+#     kubectl -n kcm-system label clusterdeployment.k0rdent.mirantis.com <child> group=${CHILD_CLUSTER_GROUP} --overwrite
+#   ServiceTemplate must be registered once on the management cluster:
+#     helm upgrade --install msr oci://ghcr.io/k0rdent/catalog/charts/kgst \
+#       --set "chart=msr:${MSR_CHART_VERSION}" -n kcm-system      # → ServiceTemplate msr-4-13-6
+#   The catalog `msr` chart is a thin wrapper whose dependency is `oci://registry.mirantis.com/harbor/helm/msr`
+#   with dependency name `msr` — hence every value below is nested under the `msr:` key.
+#   Images pull anonymously from registry.mirantis.com/harbor (verified), so no imagePullSecrets.
+#
+#   Use EITHER this MCS OR the ClusterDeployment serviceSpec for MSR — not both.
+#   Docs: https://docs.k0rdent.io/latest/user/services/ · https://goharbor.io/docs/latest/administration/configure-authentication/oidc-auth/
+apiVersion: k0rdent.mirantis.com/v1beta1
+kind: MultiClusterService
+metadata:
+  name: msr
+spec:
+  clusterSelector:
+    matchLabels:
+      group: ${CHILD_CLUSTER_GROUP}       # must match the ClusterDeployment's metadata.labels
+  serviceSpec:
+    services:
+      - template: msr-4-13-6              # catalog ServiceTemplate (kgst chart=msr:4.13.6); dots → dashes
+        name: msr
+        namespace: ${MSR_NAMESPACE}
+        values: |
+          msr:
+            # ── 1. Exposure: shared Traefik only. No nginx proxy, no LoadBalancer Service. ──────
+            expose:
+              type: ingress
+              tls:
+                enabled: false            # Traefik terminates TLS with the wildcard default cert
+              ingress:
+                className: traefik
+                hosts:
+                  core: ${MSR_FQDN}
+                annotations:
+                  traefik.ingress.kubernetes.io/router.entrypoints: websecure
+
+            # ── 2. Public URL. Must be https:// — MSR builds docker-login / token URLs from this. ──
+            externalURL: https://${MSR_FQDN}
+
+            # No mTLS between MSR components → nothing for cert-manager to issue.
+            internalTLS:
+              enabled: false
+
+            # ── 3. Keycloak OIDC, applied declaratively via CONFIG_OVERWRITE_JSON. ──────────────
+            # These settings become READ-ONLY in the MSR UI (that is intentional — this file owns them).
+            # `auth_mode` can only be switched to oidc_auth while no local users exist besides `admin`,
+            # so it must be set on the FIRST install — which is the case here (msr ns does not exist yet).
+            core:
+              configureUserSettings: |
+                {
+                  "auth_mode": "oidc_auth",
+                  "oidc_name": "Keycloak",
+                  "oidc_endpoint": "${KEYCLOAK_ISSUER}",
+                  "oidc_client_id": "${MSR_OIDC_CLIENT_ID}",
+                  "oidc_client_secret": "${MSR_OIDC_CLIENT_SECRET}",
+                  "oidc_scope": "openid,profile,email,offline_access",
+                  "oidc_verify_cert": true,
+                  "oidc_auto_onboard": true,
+                  "oidc_user_claim": "preferred_username",
+                  "oidc_groups_claim": "groups",
+                  "oidc_admin_group": "${KEYCLOAK_ADMINS_GROUP}"
+                }
+
+            # ── Break-glass local admin. Still usable at /account/sign-in when OIDC is down. ─────
+            harborAdminPassword: "${MSR_ADMIN_PASSWORD}"
+            secretKey: "${MSR_SECRET_KEY}"          # MUST be exactly 16 characters
+
+            # ── Storage on Cinder. `retain` classes for the data you cannot lose. ───────────────
+            # csi-cinder-sc-retain has allowVolumeExpansion=false — size registry/database up front.
+            persistence:
+              enabled: true
+              resourcePolicy: keep                  # keep PVCs if the release is removed
+              persistentVolumeClaim:
+                registry:
+                  storageClass: csi-cinder-sc-retain
+                  size: 50Gi                        # image blobs — the one that actually grows
+                database:
+                  storageClass: csi-cinder-sc-retain
+                  size: 10Gi
+                jobservice:
+                  jobLog:
+                    storageClass: csi-cinder-sc-delete
+                    size: 5Gi
+                redis:
+                  storageClass: csi-cinder-sc-delete
+                  size: 2Gi
+                trivy:                              # CVE DB cache — rebuildable
+                  storageClass: csi-cinder-sc-delete
+                  size: 10Gi

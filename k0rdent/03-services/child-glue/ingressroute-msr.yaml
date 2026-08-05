@@ -1,10 +1,21 @@
-# Traefik IngressRoute exposing MSR over TLS (CA-signed cert in the `msr-tls` secret).
+# ⚠️ SUPERSEDED — DO NOT APPLY. Kept only as a fallback reference.
+#
+# The MSR MultiClusterService now sets `expose.type: ingress` + `expose.ingress.className: traefik`,
+# so the MSR chart emits its own Ingress (`msr-harbor-ingress`) with the path routing MSR actually
+# needs — /api/, /service/, /v2/, /chartrepo/ and /c/ go to msr-harbor-core, everything else to
+# msr-harbor-portal. This IngressRoute sends ALL paths to a single backend, which breaks the
+# registry API (/v2/) and the OIDC callback (/c/oidc/callback). Applying both would also give
+# Traefik two routers for Host(`${MSR_FQDN}`).
+#
+# If you ever do need it (e.g. to add Traefik middlewares MSR's Ingress annotations can't express),
+# set MSR_SERVICE_NAME=msr-harbor-portal and MSR_SERVICE_PORT=80 in .env, split the core paths out
+# into their own routes, and switch the MSR MCS back to `expose.type: clusterIP`.
+#
+# Traefik IngressRoute exposing MSR over TLS using Traefik's default WILDCARD cert (wildcard-tls).
 # Fully parameterised from .env. Applied DIRECTLY to the CHILD cluster (not via ServiceTemplate).
-# Render to a file first, then apply against the child kubeconfig:
-#     set -a; source ../.env; set +a
-#     mkdir -p rendered
-#     envsubst < 03-services/child-glue/ingressroute-msr.yaml > rendered/ingressroute-msr.yaml
-#     KUBECONFIG=./child-kubeconfig kubectl apply -f rendered/ingressroute-msr.yaml
+#     set -a; source .env; set +a
+#     envsubst < k0rdent/03-services/child-glue/ingressroute-msr.yaml > k0rdent/rendered/ingressroute-msr.yaml
+#     KUBECONFIG=kubeconfigs/$CHILD_CLUSTER_NAME kubectl apply -f k0rdent/rendered/ingressroute-msr.yaml
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
@@ -19,5 +30,5 @@ spec:
       services:
         - name: ${MSR_SERVICE_NAME}
           port: ${MSR_SERVICE_PORT}
-  tls:
-    secretName: msr-tls                         # from 03-services/tls/
+  tls: {}                                       # use Traefik's default WILDCARD cert (wildcard-tls in the
+                                                # traefik namespace) — no per-service secret needed

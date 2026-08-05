@@ -1,0 +1,57 @@
+# MultiClusterService (MCS) — Traefik, fleet-wide delivery from the MANAGEMENT cluster.
+#
+# WHERE this is applied:  the MANAGEMENT cluster (KUBECONFIG=../kubeconfigs/management), NOT the child.
+# WHAT it does:           selects child clusters by LABEL and pushes the `traefik` ServiceTemplate
+#                         to every match (via k0rdent/Sveltos). Fleet-wide analogue of a per-cluster
+#                         ClusterDeployment.spec.serviceSpec.
+#
+# One service per MCS (deploy one by one). The MCS clusterSelector matches labels on the
+# ClusterDeployment's metadata.labels (NOT spec.config.clusterLabels). Label the child first:
+#   kubectl -n kcm-system label clusterdeployment.k0rdent.mirantis.com <child> group=${CHILD_CLUSTER_GROUP} --overwrite
+# Use EITHER this MCS OR the ClusterDeployment serviceSpec for Traefik — not both.
+#
+# TODO/CONFIRM against k0rdent Enterprise v1.4.0:
+#   - MultiClusterService is CLUSTER-SCOPED (no metadata.namespace) — confirm on your KCM version
+#   - serviceSpec.services[] fields: template / name / namespace / values
+#   Docs: https://docs.k0rdent.io/latest/user/services/  (MultiClusterService)
+apiVersion: k0rdent.mirantis.com/v1beta1
+kind: MultiClusterService
+metadata:
+  name: traefik
+spec:
+  clusterSelector:
+    matchLabels:
+      group: ${CHILD_CLUSTER_GROUP}       # must match the ClusterDeployment's metadata.labels
+  serviceSpec:
+    services:
+      - template: traefik-41-0-2          # catalog ServiceTemplate (helm kgst chart=traefik:41.0.2)
+        name: traefik
+        namespace: traefik
+        # Per k0rdent catalog docs: run Traefik as a DaemonSet and bind :80/:443 on each node
+        # via hostPort so the child's ingress is reachable without an extra LB service.
+        #
+        # TLS is terminated HERE for every service with ONE wildcard cert (Secret wildcard-tls in this
+        # `traefik` namespace, set as Traefik's default certificate). Serves *.${SERVICES_BASE_DOMAIN}
+        # for all hosts → individual services do NOT need their own TLS secret. Create wildcard-tls via
+        # the CSR flow in 03-services/tls/ before/after applying (Traefik picks it up live).
+        values: |
+          traefik:
+            deployment:
+              kind: DaemonSet
+            ports:
+              web:
+                port: 8000
+                hostPort: 80
+                http:
+                  redirections:               # force HTTP → HTTPS for everything behind Traefik
+                    entryPoint:               # chart 41.x nests this under ports.web.http (not ports.web)
+                      to: websecure
+                      scheme: https
+                      permanent: true
+              websecure:
+                port: 8443
+                hostPort: 443
+            tlsStore:
+              default:
+                defaultCertificate:
+                  secretName: wildcard-tls     # one wildcard for all services (this namespace)

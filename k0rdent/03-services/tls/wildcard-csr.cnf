@@ -1,0 +1,24 @@
+# CSR config for the ONE wildcard certificate that fronts ALL services (signed by your CA).
+# Covers *.${SERVICES_BASE_DOMAIN} — jupyter / keycloak / msr / any future <svc>.${SERVICES_BASE_DOMAIN}.
+# Fully parameterised from .env — rendered with envsubst (see NOTES.md). Do NOT edit values here.
+# NOTE: a wildcard covers ONE label only (foo.${SERVICES_BASE_DOMAIN}), not foo.bar.${SERVICES_BASE_DOMAIN}.
+[req]
+prompt             = no
+default_bits       = 2048
+distinguished_name = dn
+req_extensions     = req_ext
+
+[dn]
+CN = *.${SERVICES_BASE_DOMAIN}
+O  = ${CSR_ORG}
+OU = ${CSR_OU}
+L  = ${CSR_CITY}
+ST = ${CSR_STATE}
+C  = ${CSR_COUNTRY}
+
+[req_ext]
+subjectAltName = @alt_names
+
+[alt_names]
+DNS.1 = *.${SERVICES_BASE_DOMAIN}
+DNS.2 = ${SERVICES_BASE_DOMAIN}

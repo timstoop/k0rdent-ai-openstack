@@ -11,7 +11,7 @@
 #     kubectl apply -f rendered/clusterdeployment.yaml
 #
 # Confirm the template exists:  kubectl get clustertemplate -n kcm-system
-# NOTE: node disk comes from the FLAVOR (e.g. m1.large100 = 100 GB). To boot from a Cinder
+# NOTE: node disk comes from the FLAVOR (e.g. a '100' suffix usually means 100 GB). To boot from a Cinder
 #       volume instead, add `rootVolumeSize: <GB>` under controlplane/ and worker/.
 #
 # Services (MSR/Traefik/cert-manager) are attached LATER (Phase-2 Step 6) once the cluster is up,
@@ -41,7 +41,7 @@ spec:
     externalNetwork:
       filter:
         name: ${OPENSTACK_EXTERNAL_NETWORK}
-    # Give the CAPO-created child subnet working DNS (Kiel resolvers) so nodes can resolve
+    # Give the CAPO-created child subnet working DNS (site resolvers, from .env) so nodes can resolve
     # get.mirantis.com / registry.mirantis.com to download k0s + images. Without this the
     # k0s bootstrap curl fails and the control plane never initialises.
     managedSubnets:

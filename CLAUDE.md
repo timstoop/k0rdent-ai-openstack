@@ -55,7 +55,7 @@ Two cluster types: `mke4k` (Mirantis enterprise K8s) and `k0s` (lightweight K8s)
 
 ## Resource Naming Convention
 
-`${resource_prefix}-${cluster_name}-${resource_type}` (e.g., `ws-mke-controller-1`)
+`${resource_prefix}-${cluster_name}-${resource_type}` (e.g., `<prefix>-<cluster>-controller-1`)
 
 ## xctl.py Commands
 
