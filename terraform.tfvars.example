@@ -23,6 +23,12 @@ openstack_region   = "RegionOne"                       # OpenStack region
 openstack_insecure = false      # Skip TLS verification (testing only)
 #openstack_custom_ca = true     # Use custom CA bundle for OpenStack API (CCM/CSI)
 
+# SSH access: public keys only. The matching private key stays in your SSH
+# agent (for example the 1Password SSH agent); nothing is written to disk.
+ssh_authorized_keys = [
+  "ssh-ed25519 AAAA... you@example.com",
+]
+
 # =============================================================================
 # NETWORK CONFIGURATION
 # =============================================================================

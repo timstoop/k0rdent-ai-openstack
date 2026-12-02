@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """xctl - Deploy k0s or MKE4K management cluster on OpenStack."""
 
+import atexit
 import json
 import os
 import re
@@ -10,8 +11,6 @@ import time
 from base64 import b64decode
 from pathlib import Path
 from urllib.parse import urlparse
-
-from dotenv import load_dotenv
 
 # Project root = directory containing this script
 ROOT = Path(__file__).resolve().parent
@@ -79,18 +78,18 @@ def run_capture(cmd: str) -> str:
     return result.stdout.strip() if result.returncode == 0 else ""
 
 
-def terraform_output(name: str, *, raw: bool = False) -> str | None:
-    """Get a Terraform output value."""
+def tofu_output(name: str, *, raw: bool = False) -> str | None:
+    """Get an OpenTofu output value."""
     flag = "-raw" if raw else "-json"
-    result = run(f"terraform output {flag} {name}", check=False, capture=True)
+    result = run(f"tofu output {flag} {name}", check=False, capture=True)
     if result.returncode != 0:
         return None
     return result.stdout.strip()
 
 
-def terraform_output_json(name: str):
-    """Get a Terraform output as parsed JSON."""
-    raw = terraform_output(name)
+def tofu_output_json(name: str):
+    """Get an OpenTofu output as parsed JSON."""
+    raw = tofu_output(name)
     if not raw or raw == "null":
         return None
     return json.loads(raw)
@@ -127,7 +126,7 @@ def fmt_duration(seconds: float) -> str:
 
 
 def target_cloud() -> str:
-    """Describe the OpenStack cloud the loaded .env targets (guardrail for multi-env use)."""
+    """Describe the OpenStack cloud the environment targets (guardrail for multi-env use)."""
     auth = os.environ.get("OS_AUTH_URL") or "(OS_AUTH_URL not set)"
     project = os.environ.get("OS_PROJECT_NAME") or "?"
     return f"{auth}  (project: {project})"
@@ -140,13 +139,75 @@ def command_exists(cmd: str) -> bool:
     ).returncode == 0
 
 
-def load_env() -> None:
-    """Load .env file and export variables to os.environ."""
-    env_file = ROOT / ".env"
-    if not env_file.exists():
-        print_error("xctl:.env file not found. Please create it with your OpenStack credentials (see .env.example).")
+ENV_HINT = ("Run xctl under 1Password, 'op run --env-file=env.op -- ./xctl.py ...', "
+            "or export the variables yourself (see docs/secrets.md and env.op.example).")
+
+
+def require_env(*names: str) -> None:
+    """Exit with a hint when any of the given environment variables is unset.
+
+    xctl reads no secrets from files: they come from the environment, normally
+    filled by 'op run' from the op:// references in env.op.
+    """
+    missing = [n for n in names if not os.environ.get(n)]
+    if missing:
+        print_error(f"xctl:Missing environment variables: {', '.join(missing)}")
+        print_error(f"xctl:{ENV_HINT}")
         sys.exit(1)
-    load_dotenv(env_file, override=True)
+
+
+def ensure_ssh_agent() -> None:
+    """Make sure k0sctl/mkectl can reach the nodes through an SSH agent.
+
+    No private key file is used. With SSH_DEPLOY_KEY set (the private key,
+    for example 'op://<vault>/<ssh key item>/private key' in env.op), xctl
+    starts its own agent holding only that key, for one hour, and stops it on
+    exit. A single key also avoids 'too many authentication failures' from an
+    agent that offers many keys. Without SSH_DEPLOY_KEY the agent already in
+    SSH_AUTH_SOCK is used (1Password SSH agent, YubiKey, ssh-agent).
+    """
+    key = os.environ.get("SSH_DEPLOY_KEY", "")
+    if key:
+        if os.environ.get("XCTL_SSH_AGENT_PID"):
+            return  # already started by this process
+        out = subprocess.run(["ssh-agent", "-s"], capture_output=True, text=True, check=True).stdout
+        for var in ("SSH_AUTH_SOCK", "SSH_AGENT_PID"):
+            m = re.search(rf"{var}=([^;]+);", out)
+            if not m:
+                print_error("xctl:Could not start ssh-agent")
+                sys.exit(1)
+            os.environ[var] = m.group(1)
+        os.environ["XCTL_SSH_AGENT_PID"] = os.environ["SSH_AGENT_PID"]
+        atexit.register(lambda: subprocess.run(["ssh-agent", "-k"], capture_output=True))
+        if not key.endswith("\n"):
+            key += "\n"
+        subprocess.run(["ssh-add", "-t", "3600", "-"], input=key, text=True,
+                       capture_output=True, check=True)
+        print_status("xctl:Using a private ssh-agent with SSH_DEPLOY_KEY (1 hour)")
+        return
+    if not os.environ.get("SSH_AUTH_SOCK"):
+        print_error("xctl:No SSH agent. Set SSH_AUTH_SOCK (1Password SSH agent, ssh-agent) or SSH_DEPLOY_KEY.")
+        sys.exit(1)
+    if subprocess.run(["ssh-add", "-l"], capture_output=True).returncode != 0:
+        print_error("xctl:The SSH agent in SSH_AUTH_SOCK holds no keys.")
+        sys.exit(1)
+
+
+def fill_placeholders(text: str, *names: str) -> str:
+    """Replace ${NAME} placeholders with environment values, in memory only."""
+    require_env(*names)
+    for n in names:
+        text = text.replace("${" + n + "}", os.environ[n])
+    return text
+
+
+def write_tofu_output(name: str, filename: str) -> None:
+    """Write a tofu output (a rendered config without secrets) to a file."""
+    content = tofu_output(name, raw=True)
+    if not content:
+        print_error(f"xctl:tofu output {name} is empty. Run deploy_infra first.")
+        sys.exit(1)
+    (ROOT / filename).write_text(content + "\n")
 
 
 # --- Functions ---
@@ -165,7 +226,7 @@ def show_help() -> None:
     print(f"  OpenStack user    : {user}")
     print(f"  Auth URL          : {auth}")
     print()
-    print("  Tip: 'set -a; source .env; set +a' to load env vars for manual openstack CLI use")
+    print("  Tip: 'op run --env-file=env.op -- bash' gives a shell with the env vars for the openstack CLI")
     print()
     print("Usage: xctl [COMMAND]")
     print()
@@ -175,7 +236,7 @@ def show_help() -> None:
     print()
     print("Step by step:")
     print("  check_prerequisites        Run pre-deployment checks")
-    print("  deploy_infra               Deploy infrastructure with Terraform")
+    print("  deploy_infra               Deploy infrastructure with OpenTofu")
     print("  deploy_k8s                 Deploy k0s or MKE4K cluster")
     print("  setup_kubeconfig           Generate kubeconfig")
     print("  deploy_custom_ca_secret    Deploy custom CA secret")
@@ -199,11 +260,11 @@ def remove_from_known_hosts() -> None:
     print_status("xctl:Removing deployment IPs from known_hosts...")
 
     if not (ROOT / ".terraform").is_dir():
-        print_warning("Terraform not initialized, skipping known_hosts cleanup")
+        print_warning("OpenTofu not initialized, skipping known_hosts cleanup")
         return
 
     if not (ROOT / "terraform.tfstate").exists():
-        print_warning("No Terraform state found, skipping known_hosts cleanup")
+        print_warning("No OpenTofu state found, skipping known_hosts cleanup")
         return
 
     targets = [
@@ -216,12 +277,12 @@ def remove_from_known_hosts() -> None:
     ]
 
     for output_name, label in targets:
-        value = terraform_output_json(output_name)
+        value = tofu_output_json(output_name)
         # Outputs may be a scalar string or a list; normalize to a list of IPs.
         ips = value if isinstance(value, list) else [value]
         ips = [ip for ip in ips if ip and ip != "null"]
         if not ips:
-            print_status(f"xctl:No {label}s found in Terraform state")
+            print_status(f"xctl:No {label}s found in OpenTofu state")
             continue
         for ip in ips:
             run(f'ssh-keygen -R "{ip}"', check=False)
@@ -229,21 +290,21 @@ def remove_from_known_hosts() -> None:
 
 
 def remove_floating_ips() -> None:
-    """Remove worker and master floating IPs using Terraform."""
-    print_status("xctl:Removing worker and master floating IPs using Terraform...")
+    """Remove worker and master floating IPs using OpenTofu."""
+    print_status("xctl:Removing worker and master floating IPs using OpenTofu...")
 
     if not (ROOT / ".terraform").is_dir():
-        print_error("xctl:Terraform not initialized. Please run 'terraform init' first.")
+        print_error("xctl:OpenTofu not initialized. Please run 'tofu init' first.")
         sys.exit(1)
 
-    state_list = run_capture("terraform state list")
+    state_list = run_capture("tofu state list")
     fip_resources = [
         line for line in state_list.splitlines()
         if re.search(r"openstack_networking_floatingip_v2\.(worker_fip|controller_fip)", line)
     ]
 
     if not fip_resources:
-        print_warning("No worker or controller floating IPs found in Terraform state")
+        print_warning("No worker or controller floating IPs found in OpenTofu state")
         return
 
     print_status("xctl:Found floating IP resources to remove:")
@@ -251,7 +312,7 @@ def remove_floating_ips() -> None:
         print(f"  {r}")
 
     run(
-        "terraform destroy "
+        "tofu destroy "
         "-target=openstack_networking_floatingip_v2.worker_fip "
         "-target=openstack_networking_floatingip_v2.controller_fip "
         "-auto-approve"
@@ -262,11 +323,6 @@ def remove_floating_ips() -> None:
 def deploy_ccm() -> None:
     """Deploy OpenStack Cloud Controller Manager and CSI."""
     cluster_type = get_cluster_type()
-    if cluster_type == "k0s":
-        print_status("xctl:Skipping CCM/CSI deployment — k0s installs them via embedded Helm charts in k0sctl.yaml")
-        return
-
-    print_status("xctl:Deploying OpenStack Cloud Controller Manager and CSI...")
 
     kubeconfig = KUBECONFIG_PATH
     if not kubeconfig.exists():
@@ -275,8 +331,15 @@ def deploy_ccm() -> None:
 
     env = {"KUBECONFIG": str(kubeconfig)}
 
-    print_status("xctl:Applying OpenStack cloud config secret...")
-    run("kubectl apply -f manifests/secret-openstack-cloud-config.yaml", env=env)
+    # The CCM and CSI charts read this Secret (create: false in their values).
+    secret_name = "cloud-config" if cluster_type == "k0s" else "openstack-cloud-config"
+    apply_cloud_config_secret(secret_name, env)
+
+    if cluster_type == "k0s":
+        print_status("xctl:k0s installs CCM/CSI via embedded Helm charts in k0sctl.yaml; they start once the Secret exists")
+        return
+
+    print_status("xctl:Deploying OpenStack Cloud Controller Manager and CSI...")
 
     print_status("xctl:Adding OpenStack Helm repository...")
     run("helm repo add cpo https://kubernetes.github.io/cloud-provider-openstack", env=env)
@@ -290,22 +353,39 @@ def deploy_ccm() -> None:
     print_success("xctl:OpenStack Cloud Controller Manager and CSI deployed successfully")
 
 
+def apply_cloud_config_secret(name: str, env: dict) -> None:
+    """Apply the CCM/CSI cloud.conf Secret without writing it to disk.
+
+    The cloud.conf comes from the tofu output ccm_cloud_conf; the application
+    credential is filled in from CLOUD_APP_CREDENTIAL_ID/SECRET in memory and
+    the Secret goes to kubectl on stdin.
+    """
+    print_status(f"xctl:Applying OpenStack cloud config Secret kube-system/{name}...")
+    conf = tofu_output("ccm_cloud_conf", raw=True)
+    if not conf:
+        print_error("xctl:tofu output ccm_cloud_conf is empty. Run deploy_infra first.")
+        sys.exit(1)
+    conf = fill_placeholders(conf, "OS_AUTH_URL", "CLOUD_APP_CREDENTIAL_ID", "CLOUD_APP_CREDENTIAL_SECRET")
+    secret = {
+        "apiVersion": "v1", "kind": "Secret", "type": "Opaque",
+        "metadata": {"name": name, "namespace": "kube-system"},
+        "stringData": {"cloud.conf": conf},
+    }
+    subprocess.run(["kubectl", "apply", "-f", "-"], input=json.dumps(secret), text=True,
+                   check=True, env={**os.environ, **env}, cwd=ROOT)
+
+
 def check_prerequisites() -> None:
     """Check required tools, credentials, and infrastructure status."""
     print_status("xctl:Running the checks:")
     (ROOT / "manifests").mkdir(exist_ok=True)
 
-    # Check .env file exists
-    if not (ROOT / ".env").exists():
-        print_error("xctl:.env file not found. Please create it with your OpenStack credentials (see .env.example).")
-        sys.exit(1)
-
     # Determine which cluster we are deploying (also verifies terraform.tfvars exists)
     cluster_type = get_cluster_type()
 
     # Tools required regardless of cluster type
-    if not command_exists("terraform"):
-        print_error("xctl:Terraform is not installed. Please install Terraform >= 1.0")
+    if not command_exists("tofu"):
+        print_error("xctl:OpenTofu is not installed. Please install OpenTofu >= 1.7 (https://opentofu.org/docs/intro/install/)")
         sys.exit(1)
 
     if not command_exists("kubectl"):
@@ -313,7 +393,7 @@ def check_prerequisites() -> None:
         sys.exit(1)
 
     # Cluster-type specific tools
-    tools = ["terraform", "kubectl"]
+    tools = ["tofu", "kubectl"]
     if cluster_type == "k0s":
         if not command_exists("k0sctl"):
             print_warning("k0sctl not found. Installing k0sctl...")
@@ -354,16 +434,19 @@ def check_prerequisites() -> None:
         sys.exit(1)
 
     # Check OpenStack credentials
-    if not all(os.environ.get(v) for v in ("OS_AUTH_URL", "OS_PROJECT_NAME", "OS_USERNAME")):
-        print_error("xctl:OpenStack credentials not found! Please check your .env file.")
+    require_env("OS_AUTH_URL", "CLOUD_APP_CREDENTIAL_ID", "CLOUD_APP_CREDENTIAL_SECRET")
+    if not (os.environ.get("OS_USERNAME") or os.environ.get("OS_APPLICATION_CREDENTIAL_ID")):
+        print_error("xctl:OpenStack credentials not found (OS_USERNAME or OS_APPLICATION_CREDENTIAL_ID).")
+        print_error(f"xctl:{ENV_HINT}")
         sys.exit(1)
+    ensure_ssh_agent()
 
-    # Check Terraform state
+    # Check OpenTofu state
     if not (ROOT / ".terraform").is_dir():
-        print_status("xctl:Initializing Terraform...")
-        run("terraform init")
+        print_status("xctl:Initializing OpenTofu...")
+        run("tofu init")
 
-    resource_count = len(run_capture("terraform state list").splitlines())
+    resource_count = len(run_capture("tofu state list").splitlines())
     if resource_count > 0:
         print_success(f"xctl:Infrastructure already exists ({resource_count} resources found)")
     else:
@@ -375,11 +458,11 @@ def check_prerequisites() -> None:
 
 
 def deploy_infra() -> None:
-    """Deploy infrastructure with Terraform."""
-    print_status("xctl:Deploying infrastructure with Terraform...")
-    run("terraform init")
-    run("terraform plan -out=tfplan")
-    run("terraform apply tfplan")
+    """Deploy infrastructure with OpenTofu."""
+    print_status("xctl:Deploying infrastructure with OpenTofu...")
+    run("tofu init")
+    run("tofu plan -out=tfplan")
+    run("tofu apply tfplan")
     (ROOT / "tfplan").unlink(missing_ok=True)
     print_success("xctl:Infrastructure deployed successfully")
 
@@ -387,18 +470,13 @@ def deploy_infra() -> None:
 def deploy_k0s() -> None:
     """Deploy k0s cluster using k0sctl."""
     print_status("xctl:Deploying k0s cluster using k0sctl.yaml...")
-
-    if not (ROOT / "k0sctl.yaml").exists():
-        print_error("xctl:k0sctl.yaml not found.")
-        sys.exit(1)
-
+    write_tofu_output("k0sctl_yaml", "k0sctl.yaml")
+    ensure_ssh_agent()
     remove_from_known_hosts()
 
     print_status("xctl:Starting k0s cluster deployment (this may take several minutes)...")
     print_status("xctl:Logs will be saved to k0sctl.logs")
-    # Clear SSH_AUTH_SOCK so k0sctl/rig authenticates with the explicit keyPath in
-    # k0sctl.yaml instead of falling back to a (possibly stale) ssh-agent key,
-    # which causes silent auth failures at the "Connect to hosts" phase.
+    # k0sctl authenticates through the SSH agent (see ensure_ssh_agent).
     #
     # Single apply, no retry: re-running `k0sctl apply` on an already-initialized
     # controller triggers a k0s "Reinstall" that can corrupt control-plane state, so
@@ -407,24 +485,64 @@ def deploy_k0s() -> None:
     # (delay=5/max_retries=2, see main.tf) and by the Calico config pinning the VXLAN
     # tunnel to the node IP (see k0sctl.yaml.tpl). If apply fails, the real error is
     # surfaced; recover with 'destroy_all' + redeploy rather than re-running apply.
-    run("k0sctl apply --config k0sctl.yaml", tee_file="k0sctl.logs", env={"SSH_AUTH_SOCK": ""})
+    run("k0sctl apply --config k0sctl.yaml", tee_file="k0sctl.logs")
 
 
 def deploy_mke4k() -> None:
     """Deploy MKE4K cluster using mkectl."""
     print_status("xctl:Deploying MKE4K cluster using mkectl.yaml...")
-
-    if not (ROOT / "mkectl.yaml").exists():
-        print_error("xctl:mkectl.yaml not found.")
-        sys.exit(1)
-
+    write_tofu_output("mkectl_yaml", "mkectl.yaml")
+    ensure_ssh_agent()
     remove_from_known_hosts()
 
     print_status("xctl:Starting MKE4K cluster deployment (this may take several minutes)...")
     print_status("xctl:Logs will be saved to mkectl.logs")
-    # See deploy_k0s: clear SSH_AUTH_SOCK so the explicit keyPath is used rather
-    # than a stale ssh-agent key.
-    run("mkectl apply -f mkectl.yaml -l debug", tee_file="mkectl.logs", env={"SSH_AUTH_SOCK": ""})
+    # mkectl authenticates through the SSH agent (see ensure_ssh_agent).
+    config = (ROOT / "mkectl.yaml").read_text()
+    if "${OIDC_CLIENT_SECRET}" in config:
+        # The OIDC client secret is filled in memory and passed on stdin, so
+        # mkectl.yaml on disk keeps only the placeholder.
+        config = fill_placeholders(config, "OIDC_CLIENT_SECRET")
+        run_mkectl("mkectl apply -f /dev/stdin -l debug", stdin=config)
+    else:
+        run_mkectl("mkectl apply -f mkectl.yaml -l debug")
+
+
+MKE_ADMIN_PASSWORD = ""
+
+
+def run_mkectl(cmd: str, stdin: str | None = None) -> None:
+    """Run mkectl, streaming its output to the console and to mkectl.logs.
+
+    mkectl prints the generated admin password after the line
+    "Generated username:password". That line goes to the console only; the log
+    file gets "<redacted>" and the password is kept in memory for cluster_access.
+    """
+    global MKE_ADMIN_PASSWORD
+    proc = subprocess.Popen(cmd, shell=True, cwd=ROOT, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT,
+                            stdin=subprocess.PIPE if stdin is not None else None,
+                            text=True, errors="replace")
+    if stdin is not None:
+        assert proc.stdin is not None
+        proc.stdin.write(stdin)
+        proc.stdin.close()
+    assert proc.stdout is not None
+    redact_next = False
+    with open(ROOT / "mkectl.logs", "a") as log:
+        for line in proc.stdout:
+            sys.stdout.write(line)
+            if redact_next and line.strip():
+                cred = line.strip()
+                MKE_ADMIN_PASSWORD = cred.split(":", 1)[1] if ":" in cred else cred
+                log.write("<redacted>\n")
+                redact_next = False
+                continue
+            log.write(line)
+            if "Generated username:password" in line:
+                redact_next = True
+    if proc.wait() != 0:
+        raise subprocess.CalledProcessError(proc.returncode, cmd)
 
 
 def deploy_k8s() -> None:
@@ -445,10 +563,9 @@ def setup_kubeconfig() -> None:
     print_status(f"xctl:Setting up kubeconfig for {cluster_type} cluster...")
 
     if cluster_type == "k0s":
-        # Same SSH_AUTH_SOCK fix as deploy_k0s: k0sctl kubeconfig also SSHes to the
-        # hosts and must use the explicit keyPath, not a stale ssh-agent key.
-        result = run("k0sctl kubeconfig --config k0sctl.yaml", capture=True,
-                     env={"SSH_AUTH_SOCK": ""})
+        # k0sctl kubeconfig also SSHes to the hosts, through the SSH agent.
+        ensure_ssh_agent()
+        result = run("k0sctl kubeconfig --config k0sctl.yaml", capture=True)
         (KUBECONFIG_PATH).write_text(result.stdout)
     elif cluster_type == "mke4k":
         print_status("xctl:The mkectl apply command configures the mke context in ~/.mke/mke.kubeconf")
@@ -581,24 +698,17 @@ def cluster_access() -> None:
     """Extract and display cluster access credentials."""
     cluster_type = get_cluster_type()
 
-    if cluster_type != "mke4k" or not (ROOT / "mkectl.logs").exists():
+    if cluster_type != "mke4k":
         return
 
-    lb_ip = terraform_output("load_balancer_floating_ip", raw=True)
+    lb_ip = tofu_output("load_balancer_floating_ip", raw=True)
     if not lb_ip:
         print_warning("xctl:Could not get load balancer IP")
         return
 
-    # Extract admin credentials from mkectl.logs
-    logs = (ROOT / "mkectl.logs").read_text()
-    cred_match = re.search(r"Generated username:password\s*\n\s*(.+)", logs)
-    credentials = cred_match.group(1).strip() if cred_match else ""
-
-    if not credentials:
-        print_warning("xctl:No admin credentials found in mkectl.logs")
-        return
-
-    password = credentials.split(":", 1)[1] if ":" in credentials else credentials
+    # mkectl prints the admin password once; run_mkectl keeps it in memory
+    # only, so it is known only in the run that deployed MKE4K.
+    password = MKE_ADMIN_PASSWORD or "(shown once by mkectl apply; store it in 1Password)"
     env = {"KUBECONFIG": str(KUBECONFIG_PATH)}
 
     def kubectl_secret(secret: str, namespace: str, key: str) -> str:
@@ -655,7 +765,7 @@ def deployment_summary(cluster_type: str, timings: list, total: float) -> None:
     """Print a concise recap of what was deployed, how to connect, and timings.
 
     Built only from sources that survive a full deploy_all (terraform.tfvars, the
-    generated k0sctl.yaml, the kubeconfig, and terraform state) — terraform outputs
+    generated k0sctl.yaml, the kubeconfig, and tofu state) — tofu outputs
     are NOT used because remove_floating_ips wipes the ones that reference FIPs.
     Best-effort: never raises, so it cannot fail an otherwise-successful deploy.
     """
@@ -680,8 +790,8 @@ def deployment_summary(cluster_type: str, timings: list, total: float) -> None:
             if m:
                 api_endpoint = m.group(1)
 
-        # Actual deployed resource counts from terraform state.
-        state = run_capture("terraform state list")
+        # Actual deployed resource counts from tofu state.
+        state = run_capture("tofu state list")
         cnt = lambda pat: sum(1 for ln in state.splitlines() if pat in ln)
         vms = cnt("openstack_compute_instance_v2")
         lbs = cnt("openstack_lb_loadbalancer_v2")
@@ -791,13 +901,13 @@ def destroy_all() -> None:
     start = time.time()
 
     # Count resources before teardown so we can report what was removed.
-    resource_count = len(run_capture("terraform state list").splitlines())
+    resource_count = len(run_capture("tofu state list").splitlines())
 
     print_status("xctl:Destroying all resources...")
-    run("terraform destroy -auto-approve")
+    run("tofu destroy -auto-approve")
 
     removed_files = []
-    for name in ["mkectl.logs", "k0sctl.logs", "mkectl.yaml", "k0sctl.yaml", "ssh-key", "ssh-key.pub"]:
+    for name in ["mkectl.logs", "k0sctl.logs", "mkectl.yaml", "k0sctl.yaml"]:
         p = ROOT / name
         if p.exists():
             removed_files.append(name)
@@ -855,7 +965,6 @@ COMMANDS = {
 
 
 def main():
-    load_env()
     os.chdir(ROOT)
 
     args = sys.argv[1:]
@@ -873,6 +982,8 @@ def main():
         print_error(f"xctl:Unknown command '{command}'")
         show_help()
         sys.exit(1)
+
+    require_env("OS_AUTH_URL")
 
     func()
 

@@ -28,53 +28,38 @@ output "worker_private_ips" {
   value       = openstack_compute_instance_v2.k8s_workers[*].network[0].fixed_ip_v4
 }
 
-output "ssh_private_key_path" {
-  description = "Path to the generated SSH private key"
-  value       = "${path.cwd}/ssh-key"
-}
-
-output "ssh_public_key_path" {
-  description = "Path to the generated SSH public key"
-  value       = "${path.cwd}/ssh-key.pub"
-}
-
 output "ssh_command_bastion" {
   description = "SSH command to connect to the bastion host"
-  value       = var.bastion_enabled ? "ssh -i ssh-key ${var.bastion_user}@${openstack_networking_floatingip_v2.bastion_fip[0].address}" : null
+  value       = var.bastion_enabled ? "ssh ${var.bastion_user}@${openstack_networking_floatingip_v2.bastion_fip[0].address}" : null
 }
 
 output "ssh_commands_controllers" {
   description = "SSH commands to connect to the controller nodes via bastion"
   value       = var.bastion_enabled ? [
     for i, ip in openstack_compute_instance_v2.k8s_controllers[*].network[0].fixed_ip_v4 : 
-    "ssh -i ssh-key -J ${var.bastion_user}@${openstack_networking_floatingip_v2.bastion_fip[0].address} ubuntu@${ip}"
+    "ssh -J ${var.bastion_user}@${openstack_networking_floatingip_v2.bastion_fip[0].address} ubuntu@${ip}"
   ] : [
     var.controller_count == 1 && !var.load_balancer_enabled ? 
-    "ssh -i ssh-key ubuntu@${openstack_networking_floatingip_v2.controller_fip[0].address}" : 
-    "ssh -i ssh-key ubuntu@${openstack_compute_instance_v2.k8s_controllers[0].network[0].fixed_ip_v4}"
+    "ssh ubuntu@${openstack_networking_floatingip_v2.controller_fip[0].address}" : 
+    "ssh ubuntu@${openstack_compute_instance_v2.k8s_controllers[0].network[0].fixed_ip_v4}"
   ]
 }
 
 output "ssh_commands_workers" {
   description = "SSH commands to connect to the worker nodes"
   value       = var.worker_floating_ips_enabled ? [
-    for ip in openstack_networking_floatingip_v2.worker_fip[*].address : "ssh -i ssh-key ubuntu@${ip}"
+    for ip in openstack_networking_floatingip_v2.worker_fip[*].address : "ssh ubuntu@${ip}"
   ] : (
     var.bastion_enabled ? [
       for i, ip in openstack_compute_instance_v2.k8s_workers[*].network[0].fixed_ip_v4 : 
-      "ssh -i ssh-key -J ${var.bastion_user}@${openstack_networking_floatingip_v2.bastion_fip[0].address} ubuntu@${ip}"
+      "ssh -J ${var.bastion_user}@${openstack_networking_floatingip_v2.bastion_fip[0].address} ubuntu@${ip}"
     ] : [
       for i, ip in openstack_compute_instance_v2.k8s_workers[*].network[0].fixed_ip_v4 : 
       var.controller_count == 1 && !var.load_balancer_enabled ? 
-      "ssh -i ssh-key -J ubuntu@${openstack_networking_floatingip_v2.controller_fip[0].address} ubuntu@${ip}" :
-      "ssh -i ssh-key ubuntu@${ip}"
+      "ssh -J ubuntu@${openstack_networking_floatingip_v2.controller_fip[0].address} ubuntu@${ip}" :
+      "ssh ubuntu@${ip}"
     ]
   )
-}
-
-output "k8sctl_config_path" {
-  description = "Path to the generated k8sctl configuration file"
-  value       = "${path.cwd}/k8sctl.yaml"
 }
 
 output "cluster_info" {
@@ -113,21 +98,6 @@ output "openstack_resources" {
   }
 }
 
-# Output for k0rdent OpenStack integration
-output "k0rdent_openstack_config" {
-  description = "OpenStack configuration for k0rdent"
-  value = {
-    auth_url                      = var.openstack_auth_url != "" ? var.openstack_auth_url : null
-    region                       = var.openstack_region
-    application_credential_id    = openstack_identity_application_credential_v3.ccm_credential.id
-    application_credential_secret = openstack_identity_application_credential_v3.ccm_credential.secret
-    interface                    = "public"
-    identity_api_version         = "3"
-    auth_type                    = "v3applicationcredential"
-  }
-  sensitive = true
-}
-
 # Output for OpenStack insecure flag
 output "openstack_insecure" {
   description = "Whether to skip TLS certificate verification for OpenStack API calls"
@@ -140,39 +110,9 @@ output "openstack_custom_ca" {
   value       = var.openstack_custom_ca
 } 
 
-# k0sctl configuration path - only for k0s clusters
-output "k0sctl_config_path" {
-  description = "Path to the generated k0sctl configuration file"
-  value       = var.cluster_type == "k0s" ? "${path.cwd}/k0sctl.yaml" : null
-}
-
-# mkectl configuration path - only for mke4k clusters
-output "mkectl_config_path" {
-  description = "Path to the generated mkectl configuration file"
-  value       = var.cluster_type == "mke4k" ? "${path.cwd}/mkectl.yaml" : null
-}
-
-# CCM configuration path - only for mke4k clusters
-output "ccm_config_path" {
-  description = "Path to the generated CCM configuration file"
-  value       = var.cluster_type == "mke4k" ? "${path.cwd}/manifests/secret-openstack-cloud-config.yaml" : null
-} 
-
 # =============================================================================
-# OUTPUTS FOR POST-DEPLOYMENT (CCM & CSI)
+# OUTPUTS FOR POST-DEPLOYMENT
 # =============================================================================
-
-output "application_credential_id" {
-  description = "Application credential ID for OpenStack CCM"
-  value       = openstack_identity_application_credential_v3.ccm_credential.id
-  sensitive   = true
-}
-
-output "application_credential_secret" {
-  description = "Application credential secret for OpenStack CCM"
-  value       = openstack_identity_application_credential_v3.ccm_credential.secret
-  sensitive   = true
-}
 
 output "auth_url" {
   description = "OpenStack authentication URL"

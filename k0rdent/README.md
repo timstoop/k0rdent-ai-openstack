@@ -9,8 +9,20 @@
 > register catalog ServiceTemplates (the official k0rdent way). It does **not** use `xctl.py`, `make`,
 > or any wrapper.
 >
-> **All values live in the repo-root `.env`** (gitignored). Every manifest is committed with `${VAR}`
-> placeholders and rendered at apply time with `envsubst` — you only ever edit `.env`, never a manifest.
+> **All values live in the repo-root `env.op`** (gitignored, copied from `env.op.example`): plain
+> settings as values, secrets as 1Password references (`op://vault/item/field`). Every manifest is
+> committed with `${VAR}` placeholders and rendered at apply time with `envsubst` — you only ever edit
+> `env.op`, never a manifest.
+>
+> Run the commands below in a shell started by `op run`, from the repo root, which resolves the
+> references in memory:
+>
+> ```bash
+> op run --env-file=env.op -- bash
+> ```
+>
+> Manifests that carry a secret are piped straight into `kubectl apply -f -`, so no secret is written
+> to disk. Without 1Password, export the same variables yourself ([`../docs/secrets.md`](../docs/secrets.md)).
 
 ---
 
@@ -67,7 +79,7 @@ clients of one realm, and access is granted by group membership — see
 - Phase 1 complete — healthy k0s management cluster (`kubectl get nodes` all `Ready`).
 - `helm` (OCI support), `kubectl`, and `envsubst` (from `gettext`) installed locally.
 - `KUBECONFIG` pointing at the **management** cluster (repo root `./kubeconfigs/management`).
-- OpenStack auth available in the repo-root **`.env`** (gitignored) — reused to create the provider
+- OpenStack auth available in the repo-root **`env.op`** (gitignored) — reused to create the provider
   credentials. Username/password by default; an application credential is supported as hardening.
 - Request licensing from Mirantis if you would like to run k0rdent Enterprise, otherwise use k0rdent OSS.
 
@@ -76,7 +88,7 @@ clients of one realm, and access is granted by group membership — see
 ## 3. Install k0rdent Enterprise
 
 ```bash
-set -a; source ../.env; set +a            # KCM_VERSION, MIRANTIS_* from .env
+# in the op run shell: KCM_VERSION, MIRANTIS_* from env.op
 export KUBECONFIG=../kubeconfigs/management   # management cluster
 
 # only if registry.mirantis.com requires auth:
@@ -109,21 +121,19 @@ kubectl get clustertemplate -n kcm-system     # note the OpenStack template vers
 ### 1. OpenStack credentials  → [`01-credentials/`](01-credentials/)
 
 Three objects in `kcm-system`, all committed with `${OS_*}` placeholders and rendered from the
-repo-root **`.env`**. Render each into the gitignored **`rendered/`** folder first so you can
-inspect it, then apply — the rendered secret holds the real password, so `rendered/` is never committed.
+repo-root **`env.op`**. The secret holds the real password, so it is piped into `kubectl` and never
+written to disk; check it with a server-side dry run first.
 
-1. Secret `openstack-cloud-config` — `clouds.yaml`, filled from `.env` (needs `envsubst`)
+1. Secret `openstack-cloud-config` — `clouds.yaml`, filled from `env.op` (needs `envsubst`)
 2. `Credential` → `identityRef` → the Secret
 3. ConfigMap `openstack-cloud-config-resource-template` — Go template (do **not** envsubst)
 
 ```bash
-# from the k0rdent/ directory; .env lives one level up (repo root) and stays gitignored
-set -a; source ../.env; set +a
-mkdir -p rendered
+# from the k0rdent/ directory, in the op run shell (env.op lives one level up, gitignored)
 
-# ONLY the secret has ${OS_*} vars → render to file, inspect, then apply:
-envsubst < 01-credentials/openstack-clouds-secret.yaml > rendered/openstack-clouds-secret.yaml
-kubectl apply -f rendered/openstack-clouds-secret.yaml
+# ONLY the secret has ${OS_*} vars → render in memory, dry-run, then apply:
+envsubst < 01-credentials/openstack-clouds-secret.yaml | kubectl apply --dry-run=server -f -
+envsubst < 01-credentials/openstack-clouds-secret.yaml | kubectl apply -f -
 kubectl get secret openstack-cloud-config -n kcm-system      # verify
 
 # The other two have no ${} vars → apply directly.
@@ -150,7 +160,7 @@ export CHILD_CP_COUNT="3"                                          # 3 = HA etcd
 export CHILD_WORKER_FLAVOR="<worker-flavor>"                       # workers run MSR / Keycloak / tooling
 export CHILD_WORKER_COUNT="2"                                      # 2 large workers cover the tooling with headroom 
 
-set -a; source .env; set +a
+# in the op run shell (env.op)
 mkdir -p k0rdent/rendered
 kubectl get clustertemplate -n kcm-system     # confirm $OPENSTACK_CLUSTER_TEMPLATE exists
 
@@ -220,7 +230,7 @@ service MCS; it's idempotent:
 
 ```bash
 export KUBECONFIG=kubeconfigs/management    # ClusterDeployment / MCS live on the MANAGEMENT cluster
-set -a; source .env; set +a                 # CHILD_CLUSTER_NAME, CHILD_CLUSTER_GROUP from .env
+# in the op run shell:                 CHILD_CLUSTER_NAME, CHILD_CLUSTER_GROUP from env.op
 
 kubectl -n kcm-system get clusterdeployment.k0rdent.mirantis.com --show-labels   # check: look for group=$CHILD_CLUSTER_GROUP
 kubectl -n kcm-system label clusterdeployment.k0rdent.mirantis.com $CHILD_CLUSTER_NAME \
@@ -247,7 +257,7 @@ kubectl get servicetemplate -n kcm-system | grep traefik   # confirm name = trae
 Push Traefik to the labeled child via its MultiClusterService (applied on the **management** cluster):
 ```bash
 export KUBECONFIG=kubeconfigs/management   # MCS lives on the MANAGEMENT cluster
-set -a; source .env; set +a                # CHILD_CLUSTER_GROUP from .env (child already labeled — see prerequisite)
+# in the op run shell:                CHILD_CLUSTER_GROUP from env.op (child already labeled — see prerequisite)
 mkdir -p k0rdent/rendered/multiclusterservices
 envsubst < k0rdent/03-services/multiclusterservices/traefik.yaml \
   > k0rdent/rendered/multiclusterservices/traefik.yaml
@@ -263,7 +273,7 @@ loaded as Secret `wildcard-tls` in the `traefik` namespace and set as Traefik's 
 the cert CA-signed **once**; full flow in [`03-services/tls/NOTES.md`](k0rdent/03-services/tls/NOTES.md):
 
 ```bash
-set -a; source .env; set +a
+# in the op run shell (env.op)
 openssl req -new -newkey rsa:2048 -nodes \
   -keyout k0rdent/03-services/tls/wildcard.key \
   -out    k0rdent/03-services/tls/wildcard.csr \
@@ -318,7 +328,7 @@ particular). Note the expiry: nothing renews this automatically.
 
 Keycloak (identity provider) from the catalog `keycloakx` chart, **exposed through the shared Traefik**
 (§1) — HTTPS is served by Traefik's shared **wildcard cert** (§1.3), so no per-service cert here. Admin
-credentials and hostname come from `.env`.
+credentials and hostname come from `env.op`.
 
 > Prereqs: child labeled (see the §5 prerequisite) and DNS `${KEYCLOAK_FQDN}` → the shared Traefik IP.
 
@@ -335,18 +345,15 @@ kubectl get servicetemplate -n kcm-system | grep keycloakx   # confirm name = ke
 
 > TLS is already handled by the shared wildcard cert (§1.3) — nothing Keycloak-specific to do.
 
-The MCS renders `${KEYCLOAK_FQDN}` + `${KEYCLOAK_ADMIN_USER}` + `${KEYCLOAK_ADMIN_PASSWORD}` from `.env`,
-so `envsubst` must run. **Set a strong `KEYCLOAK_ADMIN_PASSWORD` in `.env` first.**
+The MCS renders `${KEYCLOAK_FQDN}` + `${KEYCLOAK_ADMIN_USER}` + `${KEYCLOAK_ADMIN_PASSWORD}` from `env.op`,
+so `envsubst` must run. **Store a strong Keycloak admin password in 1Password and reference it as `KEYCLOAK_ADMIN_PASSWORD` in `env.op` first.**
 ```bash
 export KUBECONFIG=kubeconfigs/management   # MCS lives on the MANAGEMENT cluster
-set -a; source .env; set +a                # KEYCLOAK_* + CHILD_CLUSTER_GROUP from .env
-mkdir -p k0rdent/rendered/multiclusterservices
-envsubst < k0rdent/03-services/multiclusterservices/keycloak.yaml \
-  > k0rdent/rendered/multiclusterservices/keycloak.yaml
-kubectl apply -f k0rdent/rendered/multiclusterservices/keycloak.yaml
+# in the op run shell:                KEYCLOAK_* + CHILD_CLUSTER_GROUP from env.op
+# holds secrets: piped, never written to disk
+envsubst < k0rdent/03-services/multiclusterservices/keycloak.yaml | kubectl apply -f -
 kubectl describe multiclusterservice.k0rdent.mirantis.com keycloak   # matched clusters + service status
 ```
-> ⚠️ The rendered file holds the admin password — it's under gitignored `rendered/`; do not commit it.
 
 **Verify (on the child):**
 ```bash
@@ -365,7 +372,7 @@ curl -so /dev/null -w '%{http_code}\n' https://${KEYCLOAK_FQDN}/realms/master/.w
 curl -so /dev/null -w '%{http_code}\n' https://${KEYCLOAK_FQDN}/auth/realms/master/.well-known/openid-configuration  # 200
 ```
 
-Hence `KEYCLOAK_ISSUER="https://${KEYCLOAK_FQDN}/auth/realms/${KEYCLOAK_REALM}"` in `.env`. Admin
+Hence `KEYCLOAK_ISSUER="https://${KEYCLOAK_FQDN}/auth/realms/${KEYCLOAK_REALM}"` in `env.op`. Admin
 console: `https://${KEYCLOAK_FQDN}/auth/admin/` (`KEYCLOAK_ADMIN_USER` / `KEYCLOAK_ADMIN_PASSWORD`).
 
 The discovery document already returns `https://` URLs, which confirms `--proxy-headers=xforwarded`
@@ -410,8 +417,8 @@ make someone an admin and how to revoke access, in
 > dedicated scope, claim name `groups`, **Full group path OFF** — §6 of the Keycloak README.
 
 > Client secrets are **generated by Keycloak**, not chosen: read each one from the client's
-> **Credentials** tab and paste it into `.env` as `JUPYTERHUB_OIDC_CLIENT_SECRET` /
-> `MSR_OIDC_CLIENT_SECRET`, then re-apply that service's MCS.
+> **Credentials** tab, store it in 1Password and reference it in `env.op` as
+> `JUPYTERHUB_OIDC_CLIENT_SECRET` / `MSR_OIDC_CLIENT_SECRET`, then re-apply that service's MCS.
 
 ---
 
@@ -474,19 +481,16 @@ kubectl get servicetemplate -n kcm-system | grep jupyterhub   # confirm name = j
 #### 2. Apply JupyterHub on the child cluster → [`k0rdent/03-services/multiclusterservices/`](k0rdent/03-services/multiclusterservices/)
 
 Push JupyterHub to the labeled child via its MultiClusterService (applied on the **management** cluster).
-The MCS renders the FQDN, the Keycloak endpoints and the OIDC client credentials from `.env`
+The MCS renders the FQDN, the Keycloak endpoints and the OIDC client credentials from `env.op`
 (`JUPYTERHUB_FQDN`, `KEYCLOAK_ISSUER`, `JUPYTERHUB_OIDC_CLIENT_ID`/`_SECRET`,
 `KEYCLOAK_STUDENTS_GROUP`, `KEYCLOAK_RESEARCHERS_GROUP`, `KEYCLOAK_ADMINS_GROUP`), so `envsubst` must run:
 ```bash
 export KUBECONFIG=kubeconfigs/management   # MCS lives on the MANAGEMENT cluster
-set -a; source .env; set +a                # child already labeled — see the §5 prerequisite
-mkdir -p k0rdent/rendered/multiclusterservices
-envsubst < k0rdent/03-services/multiclusterservices/jupyterhub.yaml \
-  > k0rdent/rendered/multiclusterservices/jupyterhub.yaml
-kubectl apply -f k0rdent/rendered/multiclusterservices/jupyterhub.yaml
+# in the op run shell;                child already labeled — see the §5 prerequisite
+# holds secrets: piped, never written to disk
+envsubst < k0rdent/03-services/multiclusterservices/jupyterhub.yaml | kubectl apply -f -
 kubectl describe multiclusterservice.k0rdent.mirantis.com jupyterhub   # matched clusters + service status
 ```
-> ⚠️ The rendered file holds the OIDC client secret — it lives under gitignored `rendered/`; don't commit it.
 >
 > DNS: the `${JUPYTERHUB_FQDN}` A record must resolve to the shared Traefik ingress IP (§1.3).
 
@@ -508,7 +512,7 @@ values fix both — `GenericOAuthenticator` against Keycloak, and `proxy.service
 Authentication is **Keycloak, not NativeAuthenticator** — that way one account covers JupyterHub,
 MSR, and whatever comes next. Access is by group, so this file never changes when people join:
 
-| `.env` value | Effect |
+| `env.op` value | Effect |
 |--------------|--------|
 | `JUPYTERHUB_OIDC_CLIENT_ID` / `_SECRET` | must match the Keycloak client from §2.4 |
 | `KEYCLOAK_STUDENTS_GROUP` / `KEYCLOAK_RESEARCHERS_GROUP` | `allowed_groups` — members may log in |
@@ -520,7 +524,7 @@ and the OIDC endpoints come from `${KEYCLOAK_ISSUER}` (remember the `/auth` path
 **Verify it's actually secured (on the child):**
 ```bash
 export KUBECONFIG=kubeconfigs/$CHILD_CLUSTER_NAME
-set -a; source .env; set +a
+# in the op run shell (env.op)
 kubectl -n jupyterhub get svc proxy-public -o jsonpath='{.spec.type}{"\n"}'      # -> ClusterIP (no external IP)
 curl -Iso /dev/null -w '%{http_code}\n' https://${JUPYTERHUB_FQDN}/hub/login     # -> 200
 curl -sv https://${JUPYTERHUB_FQDN}/ 2>&1 | grep -i 'subject:'                   # -> CN=*.${SERVICES_BASE_DOMAIN}
@@ -563,7 +567,7 @@ is publicly trusted, so no CA bundle needs injecting into the MSR containers.
 #### Apply
 
 ```bash
-set -a; source .env; set +a
+# in the op run shell (env.op)
 ```
 
 1. Register the MSR ServiceTemplate on the management cluster:
@@ -582,14 +586,10 @@ set -a; source .env; set +a
 3. Apply MSR on the child via its MultiClusterService (on the **management** cluster):
    ```bash
    export KUBECONFIG=kubeconfigs/management   # MCS lives on the MANAGEMENT cluster
-   mkdir -p k0rdent/rendered/multiclusterservices
-   envsubst < k0rdent/03-services/multiclusterservices/msr.yaml \
-     > k0rdent/rendered/multiclusterservices/msr.yaml
-   kubectl apply -f k0rdent/rendered/multiclusterservices/msr.yaml
+   # holds MSR_ADMIN_PASSWORD, MSR_SECRET_KEY and the OIDC client secret: piped, never written to disk
+   envsubst < k0rdent/03-services/multiclusterservices/msr.yaml | kubectl apply -f -
    kubectl describe multiclusterservice.k0rdent.mirantis.com msr   # matched clusters + service status
    ```
-   > ⚠️ The rendered file holds `MSR_ADMIN_PASSWORD`, `MSR_SECRET_KEY` and the OIDC client secret —
-   > it lives under gitignored `rendered/`; do not commit it.
 
 Nothing else. No IngressRoute, no TLS Secret, no cert-manager — the chart's own Ingress and Traefik's
 default certificate cover it. `03-services/child-glue/ingressroute-msr.yaml` is superseded and marked
@@ -598,7 +598,7 @@ as such; applying it would give Traefik a second, path-blind router for the same
 #### Verify & access MSR
 
 ```bash
-set -a; source .env; set +a
+# in the op run shell (env.op)
 export KUBECONFIG=kubeconfigs/$CHILD_CLUSTER_NAME
 
 kubectl -n $MSR_NAMESPACE get pods,ingress,pvc
@@ -678,7 +678,7 @@ Resolved:
 - [x] **Final MSR FQDN + extra SANs.** `${MSR_FQDN}`, already covered by the
       `*.${SERVICES_BASE_DOMAIN}` wildcard. No extra SANs — every service is a single label under the
       base domain, which is exactly what a wildcard covers.
-- [x] **OpenStack cluster template version.** Recorded in `.env` as `OPENSTACK_CLUSTER_TEMPLATE`.
+- [x] **OpenStack cluster template version.** Recorded in `env.op` as `OPENSTACK_CLUSTER_TEMPLATE`.
 
 Still open:
 - [ ] Registry pull-secret + license mechanism for **k0rdent Enterprise itself** (Step 1) — separate
