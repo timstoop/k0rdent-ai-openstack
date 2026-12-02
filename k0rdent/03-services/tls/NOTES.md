@@ -14,12 +14,20 @@ Run the commands in a shell started with `op run --env-file=env.op -- bash`.
 
 ## 1. Generate key + CSR  (run from the repo root)
 
-```bash
-# in the op run shell: SERVICES_BASE_DOMAIN + CSR_* from env.op
+The private key never touches disk: `openssl` pipes it straight into a 1Password document in the
+vault `WILDCARD_TLS_KEY_VAULT` (from `env.op`), and every later step reads it back into a pipe
+(`<(op document get ...)`).
 
-openssl req -new -newkey rsa:2048 -nodes \
-  -keyout k0rdent/03-services/tls/wildcard.key \
-  -out    k0rdent/03-services/tls/wildcard.csr \
+```bash
+# in the op run shell: SERVICES_BASE_DOMAIN, CSR_* and WILDCARD_TLS_KEY_VAULT from env.op
+
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
+  | op document create - --vault "$WILDCARD_TLS_KEY_VAULT" \
+      --title wildcard-tls-key --file-name wildcard.key
+
+openssl req -new \
+  -key <(op document get wildcard-tls-key --vault "$WILDCARD_TLS_KEY_VAULT") \
+  -out k0rdent/03-services/tls/wildcard.csr \
   -config <(envsubst < k0rdent/03-services/tls/wildcard-csr.cnf)
 
 # sanity-check the CSR (CN + SAN should show *.<domain>)
@@ -27,7 +35,7 @@ openssl req -in k0rdent/03-services/tls/wildcard.csr -noout -text \
   | grep -A1 "Subject:\|Subject Alternative Name"
 ```
 
-`wildcard.key` **stays local** (gitignored). Only send `wildcard.csr` to your CA.
+The key exists only in 1Password. Only send `wildcard.csr` to your CA.
 
 ## 2. Send `wildcard.csr` to your CA → receive `wildcard.crt` (+ chain)
 
@@ -42,7 +50,7 @@ cat leaf.crt intermediate.crt > k0rdent/03-services/tls/wildcard.crt
 KUBECONFIG=kubeconfigs/$CHILD_CLUSTER_NAME \
   kubectl create secret tls wildcard-tls \
     --cert=k0rdent/03-services/tls/wildcard.crt \
-    --key=k0rdent/03-services/tls/wildcard.key -n traefik
+    --key=<(op document get wildcard-tls-key --vault "$WILDCARD_TLS_KEY_VAULT") -n traefik
 ```
 
 Traefik picks up the default cert live (the Traefik MCS sets `tlsStore.default.defaultCertificate.secretName:
