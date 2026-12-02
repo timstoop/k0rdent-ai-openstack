@@ -273,16 +273,20 @@ loaded as Secret `wildcard-tls` in the `traefik` namespace and set as Traefik's 
 the cert CA-signed **once**; full flow in [`03-services/tls/NOTES.md`](k0rdent/03-services/tls/NOTES.md):
 
 ```bash
-# in the op run shell (env.op)
-openssl req -new -newkey rsa:2048 -nodes \
-  -keyout k0rdent/03-services/tls/wildcard.key \
-  -out    k0rdent/03-services/tls/wildcard.csr \
+# in the op run shell (env.op). The private key goes straight into 1Password
+# (vault $WILDCARD_TLS_KEY_VAULT) and is only ever read back into a pipe.
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 \
+  | op document create - --vault "$WILDCARD_TLS_KEY_VAULT" \
+      --title wildcard-tls-key --file-name wildcard.key
+openssl req -new \
+  -key <(op document get wildcard-tls-key --vault "$WILDCARD_TLS_KEY_VAULT") \
+  -out k0rdent/03-services/tls/wildcard.csr \
   -config <(envsubst < k0rdent/03-services/tls/wildcard-csr.cnf)   # → send wildcard.csr to your CA
 # after the CA returns wildcard.crt (full chain):
 KUBECONFIG=kubeconfigs/$CHILD_CLUSTER_NAME \
   kubectl create secret tls wildcard-tls \
     --cert=k0rdent/03-services/tls/wildcard.crt \
-    --key=k0rdent/03-services/tls/wildcard.key -n traefik
+    --key=<(op document get wildcard-tls-key --vault "$WILDCARD_TLS_KEY_VAULT") -n traefik
 ```
 
 Every service below (Keycloak, JupyterHub, MSR, …) then serves HTTPS automatically — **no per-service
