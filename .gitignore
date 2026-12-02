@@ -4,6 +4,8 @@
 .env
 .env.local
 .env.*.local
+# op:// references and site values; copy from env.op.example
+env.op
 
 # OpenStack openrc credential scripts
 *openrc*.sh

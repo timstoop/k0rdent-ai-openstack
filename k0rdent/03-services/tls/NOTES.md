@@ -6,7 +6,8 @@ your CA signs it, and we load it as a **single** `kubernetes.io/tls` Secret name
 so it serves HTTPS for `jupyter`, `keycloak`, `msr`, and any future `<svc>.${SERVICES_BASE_DOMAIN}` —
 no per-service secret, and no ingress `tls:` blocks. Adding a new service later is just a DNS record.
 
-All values come from the repo-root `.env` (`SERVICES_BASE_DOMAIN`, `CSR_*`) — do not edit `wildcard-csr.cnf`.
+All values come from the repo-root `env.op` (`SERVICES_BASE_DOMAIN`, `CSR_*`) — do not edit `wildcard-csr.cnf`.
+Run the commands in a shell started with `op run --env-file=env.op -- bash`.
 
 > A wildcard covers **one** label: `foo.${SERVICES_BASE_DOMAIN}` ✓, `foo.bar.${SERVICES_BASE_DOMAIN}` ✗.
 > All service FQDNs must therefore be a single label under `${SERVICES_BASE_DOMAIN}`.
@@ -14,7 +15,7 @@ All values come from the repo-root `.env` (`SERVICES_BASE_DOMAIN`, `CSR_*`) — 
 ## 1. Generate key + CSR  (run from the repo root)
 
 ```bash
-set -a; source .env; set +a                # SERVICES_BASE_DOMAIN + CSR_* from .env
+# in the op run shell: SERVICES_BASE_DOMAIN + CSR_* from env.op
 
 openssl req -new -newkey rsa:2048 -nodes \
   -keyout k0rdent/03-services/tls/wildcard.key \

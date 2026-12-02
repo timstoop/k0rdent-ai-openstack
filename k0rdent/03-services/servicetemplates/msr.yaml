@@ -15,7 +15,7 @@ spec:
   helm:
     chartSpec:                        # TODO/CONFIRM field names / source model
       chart: msr                      # TODO exact chart name
-      version: ${MSR_CHART_VERSION}   # from .env
+      version: ${MSR_CHART_VERSION}   # from env.op
       sourceRef:
         kind: HelmRepository
         name: mirantis                # HelmRepository / OCI ref for MSR

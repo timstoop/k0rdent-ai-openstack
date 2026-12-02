@@ -8,12 +8,12 @@
 # Traefik two routers for Host(`${MSR_FQDN}`).
 #
 # If you ever do need it (e.g. to add Traefik middlewares MSR's Ingress annotations can't express),
-# set MSR_SERVICE_NAME=msr-harbor-portal and MSR_SERVICE_PORT=80 in .env, split the core paths out
+# set MSR_SERVICE_NAME=msr-harbor-portal and MSR_SERVICE_PORT=80 in env.op, split the core paths out
 # into their own routes, and switch the MSR MCS back to `expose.type: clusterIP`.
 #
 # Traefik IngressRoute exposing MSR over TLS using Traefik's default WILDCARD cert (wildcard-tls).
-# Fully parameterised from .env. Applied DIRECTLY to the CHILD cluster (not via ServiceTemplate).
-#     set -a; source .env; set +a
+# Fully parameterised from env.op. Applied DIRECTLY to the CHILD cluster (not via ServiceTemplate).
+#     op run --env-file=env.op -- bash   # then, in that shell:
 #     envsubst < k0rdent/03-services/child-glue/ingressroute-msr.yaml > k0rdent/rendered/ingressroute-msr.yaml
 #     KUBECONFIG=kubeconfigs/$CHILD_CLUSTER_NAME kubectl apply -f k0rdent/rendered/ingressroute-msr.yaml
 apiVersion: traefik.io/v1alpha1

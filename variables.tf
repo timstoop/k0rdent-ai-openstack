@@ -28,7 +28,7 @@ variable "cluster_name" {
 }
 
 variable "external_address" {
-  description = "External address of the cluster (e.g., 'k0s.wsdomain.ps-cloud.mirantis.net'). Sourced from .env via TF_VAR_external_address."
+  description = "External address of the cluster (e.g., 'k0s.wsdomain.ps-cloud.mirantis.net'). Sourced from env.op via TF_VAR_external_address."
   type        = string
   default     = ""
 }
@@ -120,13 +120,13 @@ variable "service_cidr" {
 }
 
 variable "openstack_auth_url" {
-  description = "OpenStack authentication URL. Sourced from .env via TF_VAR_openstack_auth_url."
+  description = "OpenStack authentication URL. Sourced from env.op via TF_VAR_openstack_auth_url."
   type        = string
   default     = ""
 }
 
 variable "openstack_region" {
-  description = "OpenStack region name. Sourced from .env via TF_VAR_openstack_region."
+  description = "OpenStack region name. Sourced from env.op via TF_VAR_openstack_region."
   type        = string
   default     = "RegionOne"
 }
@@ -203,6 +203,16 @@ variable "bastion_image_id" {
   default     = ""
 }
 
+variable "ssh_authorized_keys" {
+  description = "Public SSH keys allowed on the bastion and all nodes. The first one is also registered as the OpenStack keypair. Only public keys: the private key stays in your SSH agent (or 1Password)."
+  type        = list(string)
+
+  validation {
+    condition     = length(var.ssh_authorized_keys) > 0
+    error_message = "Set at least one public key in ssh_authorized_keys."
+  }
+}
+
 variable "bastion_user" {
   description = "SSH user for bastion host (ubuntu for Ubuntu, cirros for CirrOS)"
   type        = string
@@ -267,12 +277,6 @@ variable "oidc_issuer_url" {
 
 variable "oidc_client_id" {
   description = "OIDC client id"
-  type        = string
-  default     = null
-}
-
-variable "oidc_client_secret_id" {
-  description = "OIDC secret id"
   type        = string
   default     = null
 }

@@ -17,7 +17,7 @@ packages:
   - lsb-release
 
 # Ensure SSH key authentication works
-ssh_authorized_keys: []
+ssh_authorized_keys: ${jsonencode(ssh_authorized_keys)}
 
 runcmd:
   # Apply sysctl settings

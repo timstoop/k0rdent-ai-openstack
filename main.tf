@@ -9,14 +9,6 @@ terraform {
       source  = "terraform-provider-openstack/openstack"
       version = "~> 1.54.0"
     }
-    tls = {
-      source  = "hashicorp/tls"
-      version = "~> 4.0"
-    }
-    local = {
-      source  = "hashicorp/local"
-      version = "~> 2.4"
-    }
   }
 }
 
@@ -94,47 +86,19 @@ data "openstack_networking_subnet_v2" "existing_subnet" {
 # SSH KEY GENERATION
 # =============================================================================
 
-# Generate SSH key pair
-resource "tls_private_key" "ssh_key" {
-  algorithm = "RSA"
-  rsa_bits  = 4096
-}
-
-# Save private key to local file
-resource "local_file" "private_key" {
-  content         = tls_private_key.ssh_key.private_key_pem
-  filename        = "${path.cwd}/ssh-key"
-  file_permission = "0600"
-}
-
-# Save public key to local file
-resource "local_file" "public_key" {
-  content         = tls_private_key.ssh_key.public_key_openssh
-  filename        = "${path.cwd}/ssh-key.pub"
-  file_permission = "0644"
-}
-
-# Key pair for SSH access
+# Key pair for SSH access, from the first of the operator's public keys. No
+# private key is generated or written here: the operator's own key (an SSH
+# agent, 1Password or a hardware key) logs in. See docs/secrets.md.
 resource "openstack_compute_keypair_v2" "k8s_keypair" {
   name       = "${local.full_cluster_name}-key"
-  public_key = tls_private_key.ssh_key.public_key_openssh
+  public_key = var.ssh_authorized_keys[0]
 }
 
-# =============================================================================
-# OPENSTACK IDENTITY & CREDENTIALS
-# =============================================================================
-
-# Create application credential for Cloud Controller Manager
-resource "openstack_identity_application_credential_v3" "ccm_credential" {
-  name        = "${local.full_cluster_name}-ccm"
-  description = "Application credential for ${local.full_cluster_name} Cloud Controller Manager"
-  
-  # Optional: Set expiration (e.g., 1 year from now)
-  # expires_at = timeadd(timestamp(), "8760h")
-  
-  # Limit to specific roles if needed (optional)
-  # roles = ["member"]
-}
+# The cloud integration (CCM, Cinder CSI, k0rdent's CAPO) uses an application
+# credential made beforehand, outside OpenTofu: an application credential
+# cannot create another one unless it is unrestricted, and the secret then
+# never enters OpenTofu state. xctl.py reads it from the environment
+# (CLOUD_APP_CREDENTIAL_ID and CLOUD_APP_CREDENTIAL_SECRET). See docs/secrets.md.
 
 # =============================================================================
 # NETWORKING INFRASTRUCTURE
@@ -463,6 +427,7 @@ resource "openstack_compute_instance_v2" "k8s_controllers" {
     is_controller         = true
     use_custom_ca         = var.openstack_custom_ca
     manifest_content      = var.openstack_custom_ca ? file("${path.module}/manifests/secret-ca-cert.yaml") : ""
+    ssh_authorized_keys   = var.ssh_authorized_keys
   })
 
   tags = var.tags
@@ -494,6 +459,7 @@ resource "openstack_compute_instance_v2" "k8s_workers" {
     is_controller         = false
     use_custom_ca         = false  # Workers don't need the manifest
     manifest_content      = ""
+    ssh_authorized_keys   = var.ssh_authorized_keys
   })
 
   tags = var.tags
@@ -540,8 +506,7 @@ resource "openstack_compute_instance_v2" "bastion" {
         groups: sudo
         shell: /bin/bash
         sudo: ['ALL=(ALL) NOPASSWD:ALL']
-        ssh_authorized_keys:
-          - ${tls_private_key.ssh_key.public_key_openssh}
+        ssh_authorized_keys: ${jsonencode(var.ssh_authorized_keys)}
     
     write_files:
       - path: /etc/ssh/sshd_config.d/99-bastion.conf
@@ -816,10 +781,11 @@ resource "openstack_lb_member_v2" "k8s_join_members" {
 # K0SCTL CONFIGURATION FILE GENERATION
 # =============================================================================
 
-# Generate k0sctl configuration file
-resource "local_file" "k0sctl_config" {
-  count   = var.cluster_type == "k0s" ? 1 : 0
-  content = templatefile("${path.module}/artifacts/k0sctl.yaml.tpl", {
+# The k0sctl config, without credentials or key paths. xctl.py writes it
+# to k0sctl.yaml before running k0sctl.
+output "k0sctl_yaml" {
+  description = "k0sctl configuration (no secrets in it)"
+  value = var.cluster_type != "k0s" ? null : templatefile("${path.module}/artifacts/k0sctl.yaml.tpl", {
     k0s_version            = var.k0s_version
     cluster_name           = var.cluster_name
     resource_prefix        = var.resource_prefix
@@ -828,7 +794,6 @@ resource "local_file" "k0sctl_config" {
     worker_fips            = var.worker_floating_ips_enabled ? openstack_networking_floatingip_v2.worker_fip[*].address : []
     controller_fips        = var.controller_floating_ips_enabled ? openstack_networking_floatingip_v2.controller_fip[*].address : []
     worker_private_ips    = openstack_compute_instance_v2.k8s_workers[*].network[0].fixed_ip_v4
-    ssh_key_path          = "${path.cwd}/ssh-key"
     pod_cidr              = var.pod_cidr
     service_cidr          = var.service_cidr
     network_cidr          = var.network_cidr
@@ -867,9 +832,6 @@ resource "local_file" "k0sctl_config" {
       subnet_id   = local.subnet_id
       network_id  = local.network_id
       floating_network_id = data.openstack_networking_network_v2.external.id
-      # Application credential for CCM authentication
-      application_credential_id = openstack_identity_application_credential_v3.ccm_credential.id
-      application_credential_secret = openstack_identity_application_credential_v3.ccm_credential.secret
       # SSL/TLS configuration
       insecure = var.openstack_insecure
       custom_ca = var.openstack_custom_ca
@@ -879,35 +841,23 @@ resource "local_file" "k0sctl_config" {
     calico_mode = "vxlan"
     calico_mtu = 1450
   })
-  filename = "${path.cwd}/k0sctl.yaml"
-  
-  depends_on = [
-    openstack_compute_instance_v2.k8s_controllers,
-    openstack_compute_instance_v2.k8s_workers,
-    openstack_compute_instance_v2.bastion,
-    openstack_networking_floatingip_v2.bastion_fip,
-    openstack_networking_floatingip_v2.controller_fip,
-    openstack_networking_floatingip_v2.lb_fip,
-    openstack_identity_application_credential_v3.ccm_credential,
-    local_file.private_key
-  ]
 }
 
 # =============================================================================
 # MKECTL/MKE4 CONFIGURATION FILE GENERATION
 # =============================================================================
 
-# Generate mkectl configuration file
-resource "local_file" "mkectl_config" {
-  count   = var.cluster_type == "mke4k" ? 1 : 0
-  content = templatefile("${path.module}/artifacts/mkectl.yaml.tpl", {
+# The mkectl config, without credentials or key paths. xctl.py writes it
+# to mkectl.yaml before running mkectl.
+output "mkectl_yaml" {
+  description = "mkectl configuration (no secrets in it)"
+  value = var.cluster_type != "mke4k" ? null : templatefile("${path.module}/artifacts/mkectl.yaml.tpl", {
     cluster_name           = var.cluster_name
     controller_count       = var.controller_count
     controller_private_ips = openstack_compute_instance_v2.k8s_controllers[*].network[0].fixed_ip_v4
     worker_fips            = var.worker_floating_ips_enabled ? openstack_networking_floatingip_v2.worker_fip[*].address : []
     controller_fips        = var.controller_floating_ips_enabled ? openstack_networking_floatingip_v2.controller_fip[*].address : []
     worker_private_ips    = openstack_compute_instance_v2.k8s_workers[*].network[0].fixed_ip_v4
-    ssh_key_path          = "${path.cwd}/ssh-key"
     pod_cidr              = var.pod_cidr
     service_cidr          = var.service_cidr
     network_cidr          = var.network_cidr
@@ -919,7 +869,8 @@ resource "local_file" "mkectl_config" {
     oidc_enabled          = var.oidc_enabled
     oidc_issuer_url       = var.oidc_issuer_url
     oidc_client_id        = var.oidc_client_id
-    oidc_client_secret_id = var.oidc_client_secret_id
+    # Placeholder only: xctl.py fills it from env OIDC_CLIENT_SECRET in memory
+    oidc_client_secret_id = var.oidc_enabled ? "$${OIDC_CLIENT_SECRET}" : ""
     
     # Network name for OpenStack CCM
     network_name          = var.use_existing_network ? var.existing_network_name : "${local.full_cluster_name}-network"
@@ -946,9 +897,6 @@ resource "local_file" "mkectl_config" {
       subnet_id   = local.subnet_id
       network_id  = local.network_id
       floating_network_id = data.openstack_networking_network_v2.external.id
-      # Application credential for CCM authentication
-      application_credential_id = openstack_identity_application_credential_v3.ccm_credential.id
-      application_credential_secret = openstack_identity_application_credential_v3.ccm_credential.secret
       # SSL/TLS configuration
       insecure = var.openstack_insecure
       custom_ca = var.openstack_custom_ca
@@ -958,48 +906,27 @@ resource "local_file" "mkectl_config" {
     calico_mode = "vxlan"
     calico_mtu = 1450
   })
-  filename = "${path.cwd}/mkectl.yaml"
-  
-  depends_on = [
-    openstack_compute_instance_v2.k8s_controllers,
-    openstack_compute_instance_v2.k8s_workers,
-    openstack_compute_instance_v2.bastion,
-    openstack_networking_floatingip_v2.bastion_fip,
-    openstack_networking_floatingip_v2.controller_fip,
-    openstack_networking_floatingip_v2.lb_fip,
-    openstack_identity_application_credential_v3.ccm_credential,
-    local_file.private_key
-  ]
 } 
 
 # ================================================================================================================= 
 # CCM CONFIGURATION FILE GENERATION - Useful only because mke4k does not support CCM integration in the mkectl file
 # =================================================================================================================
 
-# Generate ccm configuration file
-resource "local_file" "ccm_config" {
-  count   = var.cluster_type == "mke4k" ? 1 : 0
-  content = templatefile("${path.module}/artifacts/secret-openstack-cloud-config.yaml.tpl", {
-    openstack_config = {
-      auth_url    = var.openstack_auth_url != "" ? var.openstack_auth_url : "$${OS_AUTH_URL}"
-      region      = var.openstack_region
-      subnet_id   = local.subnet_id
-      network_id  = local.network_id
-      floating_network_id = data.openstack_networking_network_v2.external.id
-      # Application credential for CCM authentication
-      application_credential_id = openstack_identity_application_credential_v3.ccm_credential.id
-      application_credential_secret = openstack_identity_application_credential_v3.ccm_credential.secret
-      # SSL/TLS configuration
-      insecure = var.openstack_insecure
-      custom_ca = var.openstack_custom_ca
-    }
+# The CCM/CSI cloud.conf with placeholders for the application credential.
+# xctl.py fills them from the environment and applies the Secret through
+# stdin, so the credential is never written to disk or to state.
+output "ccm_cloud_conf" {
+  description = "CCM/CSI cloud.conf, credential lines as $${CLOUD_APP_CREDENTIAL_*} placeholders"
+  value = templatefile("${path.module}/artifacts/cloud.conf.tpl", {
+    cluster_type          = var.cluster_type
+    auth_url              = local.auth_url != "" ? local.auth_url : "$${OS_AUTH_URL}"
+    region                = var.openstack_region
+    insecure              = var.openstack_insecure
+    custom_ca             = var.openstack_custom_ca
+    external_network_name = var.external_network_name
+    network_name          = var.use_existing_network ? var.existing_network_name : "${local.full_cluster_name}-network"
+    network_id            = local.network_id
+    subnet_id             = local.subnet_id
+    floating_network_id   = data.openstack_networking_network_v2.external.id
   })
-  filename = "${path.cwd}/manifests/secret-openstack-cloud-config.yaml"
-  
-  depends_on = [
-    openstack_identity_application_credential_v3.ccm_credential,
-    openstack_networking_subnet_v2.k8s_subnet,
-    openstack_networking_network_v2.k8s_network,
-    data.openstack_networking_network_v2.external
-  ]
-} 
+}

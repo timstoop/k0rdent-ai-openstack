@@ -4,7 +4,7 @@ Deploy a Kubernetes platform on OpenStack in **two phases**:
 
 | Phase | Goal | Tooling | Documentation |
 |-------|------|---------|---------------|
-| **Phase 1** | Provision OpenStack infrastructure + a base Kubernetes cluster (k0s or MKE4K) | Terraform + `xctl.py` (imperative) | **this README** (below) |
+| **Phase 1** | Provision OpenStack infrastructure + a base Kubernetes cluster (k0s or MKE4K) | OpenTofu + `xctl.py` (imperative) | **this README** (below) |
 | **Phase 2** | Turn the cluster into a **k0rdent Enterprise** management cluster, provision **child clusters**, and deploy the **MSR service stack** (Mirantis Secure Registry + Traefik + TLS) | `helm` + `kubectl` (declarative) | [`k0rdent/README.md`](k0rdent/README.md) |
 
 **Phase 1** gets you a healthy k8s cluster on OpenStack with CCM/CSI — the foundation.
@@ -18,7 +18,7 @@ environment-specific values live in a private, gitignored `k0rdent/environment.l
 
 # Phase 1 — Infrastructure & Base Cluster (MKE4K / k0s)
 
-A deployment tool for managing Kubernetes clusters (MKE4K and k0s) on OpenStack infrastructure using Terraform and automated scripts.
+A deployment tool for managing Kubernetes clusters (MKE4K and k0s) on OpenStack infrastructure using OpenTofu and automated scripts.
 
 ##  Overview
 
@@ -33,7 +33,9 @@ This project provides a complete solution for deploying and managing Kubernetes 
 
 ### Required Tools
 - **uv** (Python package manager) - [install](https://docs.astral.sh/uv/)
-- **Terraform** >= 1.0
+- **OpenTofu** >= 1.7 - [install](https://opentofu.org/docs/intro/install/) (state encryption, see [docs/secrets.md](docs/secrets.md))
+- **1Password CLI** `op` (recommended, for the secrets in `env.op`) - [install](https://developer.1password.com/docs/cli/get-started/)
+- **An SSH agent** holding the key whose public half is in `ssh_authorized_keys` (1Password SSH agent, YubiKey or `ssh-agent`)
 - **kubectl** - [install](https://kubernetes.io/docs/tasks/tools/)
 - **k0sctl** (k0s clusters only — auto-installed if missing)
 - **mkectl** >= 4.1.1 (MKE4K clusters only — auto-installed if missing)
@@ -58,14 +60,29 @@ uv sync
 
 ### 1. Environment Setup
 
-Copy the example `.env` file and fill in your OpenStack credentials:
+Copy the example environment file and fill in your values. Secrets go in as
+1Password references (`op://vault/item/field`), never as values:
 
 ```bash
-cp .env.example .env
-# Edit .env with your OpenStack credentials and password
+cp env.op.example env.op
+# Edit env.op: plain settings as values, secrets as op:// references
 ```
 
-The `.env` file is automatically loaded by `xctl.py` (via python-dotenv) — no need to manually source any openrc file.
+Run every `xctl.py` command under `op run`, which resolves the references in
+memory and passes them to xctl as environment variables:
+
+```bash
+op run --env-file=env.op -- uv run xctl.py deploy_all
+```
+
+No secret is written to disk: not the OpenStack password, not the application
+credential for the CCM/CSI, not an SSH private key. Without 1Password, export
+the same variables in your shell instead. [docs/secrets.md](docs/secrets.md)
+covers both ways, the SSH key, tofu state encryption and DNS through
+`/etc/hosts`.
+
+The commands below leave out the `op run --env-file=env.op --` prefix for
+readability.
 
 ### 2. Configuration
 
@@ -86,6 +103,9 @@ cluster_name = "k0s"              # Name of the k8s cluster
 
 # OpenStack Configuration
 openstack_auth_url = "https://your-keystone-url"
+
+# SSH access: public keys only, the private key stays in your SSH agent
+ssh_authorized_keys = ["ssh-ed25519 AAAA... you@example.com"]
 
 # Infrastructure Configuration
 controller_count = 3
@@ -149,9 +169,10 @@ uv run xctl.py destroy_all
 
 #### MKE4K Deployment
 - Uses `mkectl` for deployment
-- Generates admin credentials automatically
+- Generates admin credentials automatically; the admin password is shown once
+  on the console and is not written to the log, so store it in 1Password
 - Provides web UI, Grafana, MinIO, and Dex
-- Logs saved to `mkectl.logs`
+- Logs saved to `mkectl.logs` (admin password redacted)
 
 #### k0s Deployment
 - Uses `k0sctl` for deployment
@@ -187,11 +208,10 @@ After successful deployment, you'll get access to:
 | File | Description |
 |------|-------------|
 | `kubeconfigs/management` | Cluster access configuration |
-| `mkectl.logs` | MKE4K deployment logs |
+| `mkectl.logs` | MKE4K deployment logs (admin password redacted) |
 | `k0sctl.logs` | k0s deployment logs |
-| `ssh-key` | Private SSH key for node access |
-| `ssh-key.pub` | Public SSH key injected into instances |
-| `terraform.tfstate` | Terraform state file |
+| `k0sctl.yaml` / `mkectl.yaml` | Cluster config from the tofu outputs `k0sctl_yaml` / `mkectl_yaml`; no secrets in it |
+| `terraform.tfstate` | OpenTofu state file (encrypted when `TF_ENCRYPTION` is set) |
 
 ##  OpenStack Integration
 
@@ -214,7 +234,7 @@ After successful deployment, you'll get access to:
 
 - **MKE4K**: Check `mkectl.logs` for deployment issues
 - **k0s**: Check `k0sctl.logs` for deployment issues
-- **Terraform**: Use `terraform plan` and `terraform apply` for infrastructure issues
+- **OpenTofu**: Use `tofu plan` and `tofu apply` (under `op run`) for infrastructure issues
 
 ##  Cleanup
 

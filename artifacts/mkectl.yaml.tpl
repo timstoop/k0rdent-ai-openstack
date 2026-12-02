@@ -75,12 +75,10 @@ spec:
         address: ${bastion_ip}
         user: ${bastion_user}
         port: 22
-        keyPath: ${ssh_key_path}
 %{ endif ~}
 %{ endif ~}
       user: ubuntu
       port: 22
-      keyPath: ${ssh_key_path}
     role: controller+worker
     privateInterface: eth0
     privateAddress: ${controller_private_ip}
@@ -102,12 +100,10 @@ spec:
         address: ${bastion_ip}
         user: ${bastion_user}
         port: 22
-        keyPath: ${ssh_key_path}
 %{ endif ~}
 %{ endif ~}
       user: ubuntu
       port: 22
-      keyPath: ${ssh_key_path}
     role: worker
     privateInterface: eth0
     privateAddress: ${worker_private_ip}

@@ -15,12 +15,10 @@ spec:
         address: ${bastion_ip}
         user: ${bastion_user}
         port: 22
-        keyPath: ${ssh_key_path}
 %{ endif ~}
 %{ endif ~}
       user: ubuntu
       port: 22
-      keyPath: ${ssh_key_path}
     role: controller+worker
     privateInterface: eth0
     privateAddress: ${controller_private_ip}
@@ -45,12 +43,10 @@ spec:
         address: ${bastion_ip}
         user: ${bastion_user}
         port: 22
-        keyPath: ${ssh_key_path}
 %{ endif ~}
 %{ endif ~}
       user: ubuntu
       port: 22
-      keyPath: ${ssh_key_path}
     role: worker
     privateInterface: eth0
     privateAddress: ${worker_private_ip}
@@ -183,10 +179,11 @@ spec:
                 # Service monitor
                 serviceMonitor: {}
 
-                # Secret configuration
+                # Secret configuration: xctl.py creates the cloud-config Secret
+                # from the environment, so the credential never sits in this file
                 secret:
                   enabled: true
-                  create: true
+                  create: false
                   name: cloud-config
 
                 # Log verbosity
@@ -239,8 +236,6 @@ spec:
                   global:
                     auth-url: ${openstack_config.auth_url}
                     region: ${openstack_config.region}
-                    application-credential-id: ${openstack_config.application_credential_id}
-                    application-credential-secret: ${openstack_config.application_credential_secret}
 %{ if openstack_config.insecure ~}
                     tls-insecure: ${openstack_config.insecure}
 %{ endif ~}
