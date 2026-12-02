@@ -35,6 +35,16 @@ locals {
   # Network and subnet references based on whether we use existing or create new
   network_id = var.use_existing_network ? data.openstack_networking_network_v2.existing_network[0].id : openstack_networking_network_v2.k8s_network[0].id
   subnet_id  = var.use_existing_network ? data.openstack_networking_subnet_v2.existing_subnet[0].id : openstack_networking_subnet_v2.k8s_subnet[0].id
+
+  # CIDR of the node subnet. Cluster-internal rules and everything that
+  # arrives through the Octavia load balancer (the amphora connects to the
+  # members from this subnet) are limited to it.
+  node_cidr = var.use_existing_network ? data.openstack_networking_subnet_v2.existing_subnet[0].cidr : var.network_cidr
+
+  # Without a bastion or a load balancer, the nodes are reached directly on
+  # their floating IPs; only then are SSH and the API open beyond the subnet.
+  direct_node_access = !var.bastion_enabled && (var.controller_floating_ips_enabled || var.worker_floating_ips_enabled)
+  direct_api_access  = var.controller_floating_ips_enabled && !(var.load_balancer_enabled && var.controller_count > 1)
   
   # Auth URL for OpenStack configuration
   auth_url = var.openstack_auth_url
@@ -146,25 +156,28 @@ resource "openstack_networking_secgroup_v2" "k8s_secgroup" {
   description = "Security group for mke4k/k0s cluster"
 }
 
-# SSH access
+# SSH access: from the node subnet (jumphost, bastion). Open to any source
+# only when the nodes are reached directly on floating IPs.
 resource "openstack_networking_secgroup_rule_v2" "ssh" {
   direction         = "ingress"
   ethertype         = "IPv4"
   protocol          = "tcp"
   port_range_min    = 22
   port_range_max    = 22
-  remote_ip_prefix  = "0.0.0.0/0"
+  remote_ip_prefix  = local.direct_node_access ? "0.0.0.0/0" : local.node_cidr
   security_group_id = openstack_networking_secgroup_v2.k8s_secgroup.id
 }
 
-# mke4k/k0s API server
+# mke4k/k0s API server: through the load balancer, whose amphora connects
+# from the node subnet. Open to any source only when the API is reached on
+# the controller's floating IP (no load balancer).
 resource "openstack_networking_secgroup_rule_v2" "k8s_api" {
   direction         = "ingress"
   ethertype         = "IPv4"
   protocol          = "tcp"
   port_range_min    = 6443
   port_range_max    = 6443
-  remote_ip_prefix  = "0.0.0.0/0"
+  remote_ip_prefix  = local.direct_api_access ? "0.0.0.0/0" : local.node_cidr
   security_group_id = openstack_networking_secgroup_v2.k8s_secgroup.id
 }
 
@@ -176,7 +189,7 @@ resource "openstack_networking_secgroup_rule_v2" "k0s_konnectivity" {
   protocol          = "tcp"
   port_range_min    = 8132
   port_range_max    = 8132
-  remote_ip_prefix  = var.network_cidr
+  remote_ip_prefix  = local.node_cidr
   security_group_id = openstack_networking_secgroup_v2.k8s_secgroup.id
 }
 
@@ -188,7 +201,7 @@ resource "openstack_networking_secgroup_rule_v2" "mke4k_ingress" {
   protocol          = "tcp"
   port_range_min    = 33001
   port_range_max    = 33001
-  remote_ip_prefix  = var.network_cidr
+  remote_ip_prefix  = local.node_cidr
   security_group_id = openstack_networking_secgroup_v2.k8s_secgroup.id
 }
 
@@ -200,34 +213,12 @@ resource "openstack_networking_secgroup_rule_v2" "k8s_join" {
   protocol          = "tcp"
   port_range_min    = 9443
   port_range_max    = 9443
-  remote_ip_prefix  = var.network_cidr
-  security_group_id = openstack_networking_secgroup_v2.k8s_secgroup.id
-}
-
-# k0s konnectivity (external access for load balancer)
-resource "openstack_networking_secgroup_rule_v2" "k0s_konnectivity_external" {
-  count             = var.load_balancer_enabled && var.controller_count > 1 && var.cluster_type == "k0s" && var.konnectivity_enabled ? 1 : 0
-  direction         = "ingress"
-  ethertype         = "IPv4"
-  protocol          = "tcp"
-  port_range_min    = 8132
-  port_range_max    = 8132
-  remote_ip_prefix  = "0.0.0.0/0"
+  remote_ip_prefix  = local.node_cidr
   security_group_id = openstack_networking_secgroup_v2.k8s_secgroup.id
 }
 
 
-# mke4k/k0s join API (external access for load balancer)
-resource "openstack_networking_secgroup_rule_v2" "k8s_join_external" {
-  count             = var.load_balancer_enabled && var.controller_count > 1 ? 1 : 0
-  direction         = "ingress"
-  ethertype         = "IPv4"
-  protocol          = "tcp"
-  port_range_min    = 9443
-  port_range_max    = 9443
-  remote_ip_prefix  = "0.0.0.0/0"
-  security_group_id = openstack_networking_secgroup_v2.k8s_secgroup.id
-}
+
 
 # Kubelet API
 resource "openstack_networking_secgroup_rule_v2" "kubelet" {
@@ -236,20 +227,10 @@ resource "openstack_networking_secgroup_rule_v2" "kubelet" {
   protocol          = "tcp"
   port_range_min    = 10250
   port_range_max    = 10250
-  remote_ip_prefix  = var.network_cidr
+  remote_ip_prefix  = local.node_cidr
   security_group_id = openstack_networking_secgroup_v2.k8s_secgroup.id
 }
 
-# NodePort services
-resource "openstack_networking_secgroup_rule_v2" "nodeport" {
-  direction         = "ingress"
-  ethertype         = "IPv4"
-  protocol          = "tcp"
-  port_range_min    = 30000
-  port_range_max    = 32767
-  remote_ip_prefix  = "0.0.0.0/0"
-  security_group_id = openstack_networking_secgroup_v2.k8s_secgroup.id
-}
 
 # Cilium VXLAN overlay (UDP 8472)
 resource "openstack_networking_secgroup_rule_v2" "cilium_vxlan" {
@@ -258,7 +239,7 @@ resource "openstack_networking_secgroup_rule_v2" "cilium_vxlan" {
   protocol          = "udp"
   port_range_min    = 8472
   port_range_max    = 8472
-  remote_ip_prefix  = var.network_cidr
+  remote_ip_prefix  = local.node_cidr
   security_group_id = openstack_networking_secgroup_v2.k8s_secgroup.id
 }
 
@@ -269,7 +250,7 @@ resource "openstack_networking_secgroup_rule_v2" "etcd_client" {
   protocol          = "tcp"
   port_range_min    = 2379
   port_range_max    = 2379
-  remote_ip_prefix  = var.network_cidr
+  remote_ip_prefix  = local.node_cidr
   security_group_id = openstack_networking_secgroup_v2.k8s_secgroup.id
 }
 
@@ -280,7 +261,7 @@ resource "openstack_networking_secgroup_rule_v2" "etcd_peer" {
   protocol          = "tcp"
   port_range_min    = 2380
   port_range_max    = 2380
-  remote_ip_prefix  = var.network_cidr
+  remote_ip_prefix  = local.node_cidr
   security_group_id = openstack_networking_secgroup_v2.k8s_secgroup.id
 }
 
@@ -288,18 +269,18 @@ resource "openstack_networking_secgroup_rule_v2" "etcd_peer" {
 resource "openstack_networking_secgroup_rule_v2" "cluster_internal" {
   direction         = "ingress"
   ethertype         = "IPv4"
-  remote_ip_prefix  = var.network_cidr
+  remote_ip_prefix  = local.node_cidr
   security_group_id = openstack_networking_secgroup_v2.k8s_secgroup.id
 }
 
-# HTTP/HTTPS for ingress
+# HTTP/HTTPS for ingress, through the load balancer (node subnet)
 resource "openstack_networking_secgroup_rule_v2" "http" {
   direction         = "ingress"
   ethertype         = "IPv4"
   protocol          = "tcp"
   port_range_min    = 80
   port_range_max    = 80
-  remote_ip_prefix  = "0.0.0.0/0"
+  remote_ip_prefix  = local.node_cidr
   security_group_id = openstack_networking_secgroup_v2.k8s_secgroup.id
 }
 
@@ -309,7 +290,7 @@ resource "openstack_networking_secgroup_rule_v2" "https" {
   protocol          = "tcp"
   port_range_min    = 443
   port_range_max    = 443
-  remote_ip_prefix  = "0.0.0.0/0"
+  remote_ip_prefix  = local.node_cidr
   security_group_id = openstack_networking_secgroup_v2.k8s_secgroup.id
 }
 

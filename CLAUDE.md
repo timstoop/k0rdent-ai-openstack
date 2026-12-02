@@ -75,7 +75,7 @@ Two cluster types: `mke4k` (Mirantis enterprise K8s) and `k0s` (lightweight K8s)
 ## OpenTofu Infrastructure
 
 - **Networking**: Private network + subnet (10.0.1.0/24), router to external network, optional existing network reuse
-- **Security groups**: k8s_secgroup (API 6443, SSH 22, Konnectivity 8132, NodePort 30000-32767, Cilium 8472, etcd 2379-2380) + bastion_secgroup
+- **Security groups**: k8s_secgroup (API 6443, SSH 22, join 9443, Konnectivity 8132, kubelet 10250, VXLAN 8472, etcd 2379-2380, 80/443, MKE ingress 33001), all from the node subnet only (`local.node_cidr`, the existing subnet's CIDR when reusing a network); load-balanced traffic arrives from the Octavia amphora in that subnet. No NodePort rule. SSH and 6443 open wider only when nodes are reached directly on floating IPs. Plus bastion_secgroup
 - **Compute**: Controllers (1-3), Workers (0-10), optional Bastion host. Boot from volume (Cinder)
 - **Load Balancer**: Octavia LB with listeners for API (6443), Konnectivity (8132, k0s only), Ingress (443→33001, MKE4K only), Join API (9443)
 - **Floating IPs**: Optional per node type + LB. Removed post-deployment to reduce costs
