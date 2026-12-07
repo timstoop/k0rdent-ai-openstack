@@ -62,14 +62,6 @@ resource "openstack_networking_secgroup_rule_v2" "from_subnet" {
   security_group_id = openstack_networking_secgroup_v2.nodes.id
 }
 
-resource "openstack_blockstorage_volume_v3" "boot" {
-  for_each    = local.nodes
-  name        = "${var.name_prefix}-${each.key}"
-  size        = var.volume_size
-  volume_type = var.volume_type
-  image_id    = var.image_id
-}
-
 resource "openstack_compute_instance_v2" "node" {
   for_each        = local.nodes
   name            = "${var.name_prefix}-${each.key}"
@@ -81,10 +73,14 @@ resource "openstack_compute_instance_v2" "node" {
     uuid = data.openstack_networking_network_v2.nodes.id
   }
 
+  # Nova creates the boot volume from the image itself, so tofu never calls the
+  # Cinder API (which need not be reachable from where tofu runs).
   block_device {
-    uuid                  = openstack_blockstorage_volume_v3.boot[each.key].id
-    source_type           = "volume"
+    uuid                  = var.image_id
+    source_type           = "image"
     destination_type      = "volume"
+    volume_size           = var.volume_size
+    volume_type           = var.volume_type
     boot_index            = 0
     delete_on_termination = true
   }
