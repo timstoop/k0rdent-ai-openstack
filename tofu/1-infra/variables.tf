@@ -54,9 +54,9 @@ variable "worker_count" {
 }
 
 variable "volume_size" {
-  description = "Boot volume size in GB for every node."
+  description = "Boot volume size in GB for every node: the OS, container images, etcd on the controllers and logs."
   type        = number
-  default     = 100
+  default     = 60
 }
 
 variable "volume_type" {
