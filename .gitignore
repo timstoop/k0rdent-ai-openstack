@@ -48,6 +48,8 @@ kubeconfigs/
 
 # Rendered by scripts/cluster-apply.sh (no secrets, but site values)
 mke4.yaml
+# Throwaway key for mkectl's keyPath (scripts/cluster-apply.sh), no real secret
+.mkectl-agentkey/
 
 # =============================================================================
 # Logs & temp

@@ -13,6 +13,22 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source=scripts/ssh-agent.sh
 source "$root/scripts/ssh-agent.sh"
 
+# mkectl requires a keyPath it can parse as a private key and does not use an
+# SSH agent on its own. The rendered config points keyPath at a throwaway key
+# with a fixed passphrase, authorised on no host, whose .pub is replaced by the
+# real deploy public key. The SSH library cannot decrypt the throwaway key, so
+# it looks up <keyPath>.pub in the agent and the agent signs. The agent must
+# not ask for approval per connection (k0sctl reconnects often), so use the
+# private agent from ssh-agent.sh, not a password-manager agent.
+: "${TF_VAR_ssh_public_key:?set TF_VAR_ssh_public_key (docs/secrets.md)}"
+agentkey_dir="$root/.mkectl-agentkey"
+mkdir -p "$agentkey_dir"
+chmod 700 "$agentkey_dir"
+if [[ ! -f "$agentkey_dir/agentkey" ]]; then
+    ssh-keygen -q -t ed25519 -N 'throwaway-not-a-secret' -C mkectl-agentkey -f "$agentkey_dir/agentkey"
+fi
+printf '%s\n' "$TF_VAR_ssh_public_key" >"$agentkey_dir/agentkey.pub"
+
 # The rendered config holds no secrets; it stays next to the Taskfile
 # (gitignored) for reference.
 (cd "$root/tofu/1-infra" && tofu output -raw mke4_yaml) >"$root/mke4.yaml"

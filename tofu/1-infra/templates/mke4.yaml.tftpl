@@ -4,7 +4,8 @@
 apiVersion: mke.mirantis.com/v1alpha1
 kind: MkeConfig
 metadata:
-  name: ${name}
+  # The MKE operator's admission webhook accepts only the name "mke".
+  name: mke
   namespace: mke
 spec:
   airgap:
@@ -33,10 +34,19 @@ spec:
       enabled: false
     oidc:
       enabled: false
+    resources:
+      limits:
+        memory: 256Mi
+      requests:
+        cpu: 50m
+        memory: 128Mi
     saml:
       enabled: false
+  # The OpenStack CCM is installed in phase 3, not by MKE. `provider` is the
+  # mkectl init default and has no effect while `enabled` is false.
   cloudProvider:
     enabled: false
+    provider: aws
   componentScheduling:
     enabled: true
     topologySpreadConstraints:
@@ -89,11 +99,13 @@ spec:
       address: ${host.address}
       port: 22
       user: ubuntu
+      keyPath: ${key_path}
 %{ if bastion_address != "" ~}
       bastion:
         address: ${bastion_address}
         port: 22
         user: ${bastion_user}
+        keyPath: ${key_path}
 %{ endif ~}
 %{ endfor ~}
 %{ for host in workers ~}
@@ -103,11 +115,13 @@ spec:
       address: ${host.address}
       port: 22
       user: ubuntu
+      keyPath: ${key_path}
 %{ if bastion_address != "" ~}
       bastion:
         address: ${bastion_address}
         port: 22
         user: ${bastion_user}
+        keyPath: ${key_path}
 %{ endif ~}
 %{ endfor ~}
   k0rdent: {}
@@ -188,11 +202,25 @@ spec:
       url: registry.mirantis.com/mke
   scheduler: {}
   secretsStoreCSIDriver:
+    automountServiceAccountToken: true
     enabled: false
+    linux:
+      enabled: true
+    maxCallRecvMsgSize: 4194304
+    syncSecret: false
+    windows:
+      enabled: false
   tls: {}
   # No usage data leaves the cluster.
   tracking:
     enabled: false
+  ui:
+    resources:
+      limits:
+        memory: 128Mi
+      requests:
+        cpu: 50m
+        memory: 64Mi
   version: ${version}
   windows:
     gmsa:
