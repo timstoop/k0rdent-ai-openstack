@@ -10,6 +10,7 @@ version: '3'
 vars:
   OP_RUN:
     sh: test -f .env.op && echo "op run --env-file={{.ROOT_DIR}}/.env.op --" || echo ""
+  IDENTITY: '{{.ROOT_DIR}}/tofu/0-identity'
   INFRA: '{{.ROOT_DIR}}/tofu/1-infra'
   ADDONS: '{{.ROOT_DIR}}/tofu/3-addons'
 
@@ -18,6 +19,27 @@ tasks:
     desc: Check tools, credentials and the OpenStack login before a deploy
     cmds:
       - '{{.OP_RUN}} scripts/check.sh'
+
+  identity:plan:
+    desc: 'Phase 0: plan the two application credentials (logs in with your own project login)'
+    dir: '{{.IDENTITY}}'
+    cmds:
+      - '{{.OP_RUN}} {{.ROOT_DIR}}/scripts/identity-env.sh tofu init -upgrade=false'
+      - '{{.OP_RUN}} {{.ROOT_DIR}}/scripts/identity-env.sh tofu plan -out=tfplan'
+
+  identity:apply:
+    desc: 'Phase 0: apply the plan made by identity:plan, then write the credential IDs to 1Password'
+    dir: '{{.IDENTITY}}'
+    cmds:
+      - '{{.OP_RUN}} {{.ROOT_DIR}}/scripts/identity-env.sh tofu apply tfplan'
+      - '{{.OP_RUN}} {{.ROOT_DIR}}/scripts/appcred-ids-to-op.sh'
+
+  identity:destroy:
+    desc: 'Phase 0: delete the two application credentials'
+    dir: '{{.IDENTITY}}'
+    prompt: This deletes the application credentials every later phase logs in with. Continue?
+    cmds:
+      - '{{.OP_RUN}} {{.ROOT_DIR}}/scripts/identity-env.sh tofu destroy'
 
   infra:plan:
     desc: 'Phase 1: plan the OpenStack resources (nodes, security group, load balancer)'

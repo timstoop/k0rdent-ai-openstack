@@ -12,6 +12,7 @@ the tools.
 | Path | Purpose |
 |------|---------|
 | `Taskfile.yml` | Entry point: one task per phase step (`task --list`) |
+| `tofu/0-identity/` | Phase 0: the tofu and CCM application credentials, created with the user's own password login (`scripts/identity-env.sh`); secrets are write-only (`secret_wo`), generated in 1Password, never in state |
 | `tofu/1-infra/` | Phase 1: nodes, security group, Octavia load balancer (openstack provider only); renders the mkectl config and the CCM cloud.conf as outputs, without secrets |
 | `tofu/3-addons/` | Phase 3: OpenStack CCM and Cinder CSI (helm provider), separate state |
 | `scripts/` | Phase 2 (`cluster-apply.sh`), the cloud-config Secret, kubeconfig and SSH-agent helpers, checks |
@@ -32,6 +33,7 @@ the tools.
 ## Checks
 
 ```bash
+tofu -chdir=tofu/0-identity validate
 tofu -chdir=tofu/1-infra validate
 tofu -chdir=tofu/3-addons validate
 shellcheck -x scripts/*.sh

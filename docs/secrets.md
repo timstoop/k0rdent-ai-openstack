@@ -6,6 +6,8 @@ variables, only for the duration of one command.
 
 | Secret | Variable | Used by |
 |--------|----------|---------|
+| Your own OpenStack project login | `IDENTITY_OS_USERNAME`, `IDENTITY_OS_PASSWORD` (plus `IDENTITY_OS_USER_DOMAIN_NAME`, `IDENTITY_OS_PROJECT_ID`) | tofu/0-identity |
+| Secrets for the two application credentials | `TF_VAR_tofu_appcred_secret`, `TF_VAR_ccm_appcred_secret` | tofu/0-identity (write-only) |
 | OpenStack login (application credential) | `OS_APPLICATION_CREDENTIAL_ID`, `OS_APPLICATION_CREDENTIAL_SECRET` | tofu |
 | Application credential for the CCM and Cinder CSI | `CCM_APP_CREDENTIAL_ID`, `CCM_APP_CREDENTIAL_SECRET` | `task addons:secret` |
 | SSH private key for the nodes | `SSH_DEPLOY_KEY`, or your SSH agent | mkectl |
@@ -28,9 +30,12 @@ gitignored `.envrc` for direnv).
 
 The items to create:
 
-- **tofu application credential** (fields `auth url`, `username` = credential
-  ID, `credential` = secret).
-- **CCM application credential** (fields `username`, `credential`).
+- **Your project login** (category Login, fields `username`, `password`).
+- **tofu application credential** and **CCM application credential**
+  (category API Credential, fields `username` and `credential`). Fill
+  `credential` with a random secret and leave `username` empty:
+  `task identity:apply` writes the credential ID there. See "Application
+  credentials" below.
 - **SSH key** (category SSH Key). `op item create --category ssh
   --ssh-generate-key ed25519 --title <name> --vault <vault>` generates it in
   1Password; its `public key` field becomes the Nova keypair.
@@ -60,20 +65,30 @@ it while you work. Keep real secret values out of files, including a sourced
 
 ## Application credentials
 
-Create both in Horizon (Identity > Application Credentials) or with the
-openstack CLI, logged in with your own project login:
+`tofu/0-identity` creates both, `<name prefix>-tofu` and `<name prefix>-ccm`,
+restricted, with the roles `member` and `load-balancer_member` and the expiry
+in `variables.tf`. It logs in with your own project login
+(`scripts/identity-env.sh` maps the `IDENTITY_OS_*` variables to a password
+login): a restricted application credential cannot create other
+credentials.
+
+The secrets are generated in the password manager first and reach tofu as
+ephemeral variables, which feed the write-only `secret_wo` attribute. They are
+not stored in tofu state or in the plan file. After the apply,
+`scripts/appcred-ids-to-op.sh` writes each credential ID into the `username`
+field of its item (`APPCRED_OP_VAULT`, `TOFU_APPCRED_OP_ITEM`,
+`CCM_APPCRED_OP_ITEM`).
 
 ```bash
-openstack application credential create --role member --role load-balancer_member \
-  --expiration 2027-01-15T00:00:00 <name>
+task identity:plan
+task identity:apply
 ```
 
-- The login needs the `load-balancer_member` role in the project: tofu and
+- Your login needs the `load-balancer_member` role in the project: tofu and
   the CCM both manage Octavia load balancers.
-- Set an expiry that covers the work, no later than needed.
-- Create them restricted (the default). A restricted credential cannot create
-  other credentials, which is what you want here.
-- Copy the secret straight into the password manager. OpenStack shows it once.
+- To rotate a secret, change it in the password manager and raise
+  `secret_version`. Both credentials are then replaced and get new IDs, which
+  the apply writes back.
 
 The CCM credential goes into the cluster as `kube-system/openstack-cloud-config`
 (`task addons:secret`), filled into the cloud.conf from tofu/1-infra in memory

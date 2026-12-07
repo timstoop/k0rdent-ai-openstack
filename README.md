@@ -6,7 +6,8 @@ separate step with its own tofu state, run through a Taskfile.
 
 | Phase | What it builds | How |
 |-------|----------------|-----|
-| 1. Infrastructure | Nodes (boot volumes), a security group, an Octavia load balancer for the API, join API and ingress | `tofu/1-infra` |
+| 0. Identity | The two application credentials the later phases log in with, secrets generated in 1Password | `tofu/0-identity` |
+| 1. Infrastructure | Nodes (boot volumes, created by Nova from the image), a security group, an Octavia load balancer for the API, join API and ingress | `tofu/1-infra` |
 | 2. Cluster | MKE 4 on those nodes, which includes k0rdent Enterprise | `mkectl apply` (`scripts/cluster-apply.sh`) |
 | 3. Add-ons | OpenStack cloud controller manager (LoadBalancer Services) and Cinder CSI (default StorageClass) | `tofu/3-addons` |
 | 4. Child clusters | Clusters created by k0rdent from the OpenStack templates | not yet in this layout |
@@ -63,6 +64,9 @@ are handled.
 ## Running the phases
 
 ```bash
+task identity:plan    # phase 0: the two application credentials,
+task identity:apply   #   with your own project login
+
 task check            # tools, settings, both OpenStack logins, SSH key
 
 task infra:plan       # phase 1: review the plan
@@ -78,7 +82,7 @@ task kubectl -- get pods -A
 ```
 
 `task --list` shows every task. Tear down in reverse order:
-`task addons:destroy`, then `task infra:destroy`.
+`task addons:destroy`, then `task infra:destroy`, then `task identity:destroy`.
 
 ### Access
 
