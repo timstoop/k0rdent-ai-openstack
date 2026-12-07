@@ -1,0 +1,18 @@
+#cloud-config
+hostname: ${hostname}
+package_update: true
+package_upgrade: true
+
+ssh_pwauth: false
+ssh_authorized_keys: ${jsonencode(ssh_authorized_keys)}
+
+# MKE 4 fails to install when the inotify limits are low (MKE 4 system
+# requirements).
+write_files:
+  - path: /etc/sysctl.d/90-mke4.conf
+    content: |
+      fs.inotify.max_user_instances = 8192
+      fs.inotify.max_user_watches = 524288
+
+runcmd:
+  - sysctl --system

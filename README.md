@@ -1,366 +1,96 @@
 # k0rdent Enterprise on OpenStack
 
-Deploy a Kubernetes platform on OpenStack in **two phases**:
+This repository builds a k0rdent Enterprise management cluster ("mothership")
+on OpenStack, and from it the child clusters and services. Each phase is a
+separate step with its own tofu state, run through a Taskfile.
 
-| Phase | Goal | Tooling | Documentation |
-|-------|------|---------|---------------|
-| **Phase 1** | Provision OpenStack infrastructure + a base Kubernetes cluster (k0s or MKE4K) | OpenTofu + `xctl.py` (imperative) | **this README** (below) |
-| **Phase 2** | Turn the cluster into a **k0rdent Enterprise** management cluster, provision **child clusters**, and deploy the **MSR service stack** (Mirantis Secure Registry + Traefik + TLS) | `helm` + `kubectl` (declarative) | [`k0rdent/README.md`](k0rdent/README.md) |
+| Phase | What it builds | How |
+|-------|----------------|-----|
+| 1. Infrastructure | Nodes (boot volumes), a security group, an Octavia load balancer for the API, join API and ingress | `tofu/1-infra` |
+| 2. Cluster | MKE 4 on those nodes, which includes k0rdent Enterprise | `mkectl apply` (`scripts/cluster-apply.sh`) |
+| 3. Add-ons | OpenStack cloud controller manager (LoadBalancer Services) and Cinder CSI (default StorageClass) | `tofu/3-addons` |
+| 4. Child clusters | Clusters created by k0rdent from the OpenStack templates | not yet in this layout |
+| 5. Services | MSR and the other services on the child clusters | not yet in this layout |
 
-**Phase 1** gets you a healthy k8s cluster on OpenStack with CCM/CSI — the foundation.
-**Phase 2** builds on that cluster; it does **not** use `xctl.py` or any wrapper, and its
-environment-specific values live in a private, gitignored `k0rdent/environment.local.md`.
+The manifests in `k0rdent/` (credentials, child cluster, services) come from
+the earlier layout of this repository and are reworked when phases 4 and 5
+move into it. That earlier layout (a single tofu root driven by `xctl.py`)
+stays available as the git tag `wassim-layout`.
 
-> Start with Phase 1 below. Once `kubectl get nodes` is all `Ready`, continue to
-> [Phase 2 → `k0rdent/README.md`](k0rdent/README.md).
+## Requirements
 
----
+- OpenStack project with Octavia, an existing network and subnet for the
+  nodes, and a jump host (or other route) into that subnet.
+- An Ubuntu 24.04 image.
+- Quota for the nodes. The defaults are 3 controllers and 3 workers; the MKE 4
+  minimum is 4 vCPU / 16 GB RAM for a controller and 2 vCPU / 8 GB RAM for a
+  worker, and the workers later also run the hosted control planes of child
+  clusters.
+- Tools: [OpenTofu](https://opentofu.org) >= 1.8, [Task](https://taskfile.dev),
+  `mkectl` (the version matching the MKE 4 release, see below), `kubectl`,
+  `envsubst` (gettext), `curl`, an SSH client. Optional: the 1Password CLI
+  `op`.
 
-# Phase 1 — Infrastructure & Base Cluster (MKE4K / k0s)
+### mkectl
 
-A deployment tool for managing Kubernetes clusters (MKE4K and k0s) on OpenStack infrastructure using OpenTofu and automated scripts.
-
-##  Overview
-
-This project provides a complete solution for deploying and managing Kubernetes clusters on OpenStack:
-
-- **MKE4K** - Enterprise-grade Kubernetes distribution
-- **k0s** - Zero-friction Kubernetes distribution
-- **OpenStack Integration** - Full cloud provider integration with CCM and CSI
-- **Automated Deployment** - Single-command deployment with comprehensive logging
-
-##  Prerequisites
-
-### Required Tools
-- **uv** (Python package manager) - [install](https://docs.astral.sh/uv/)
-- **OpenTofu** >= 1.7 - [install](https://opentofu.org/docs/intro/install/) (state encryption, see [docs/secrets.md](docs/secrets.md))
-- **1Password CLI** `op` (recommended, for the secrets in `env.op`) - [install](https://developer.1password.com/docs/cli/get-started/)
-- **An SSH agent** holding the key whose public half is in `ssh_authorized_keys` (1Password SSH agent, YubiKey or `ssh-agent`)
-- **kubectl** - [install](https://kubernetes.io/docs/tasks/tools/)
-- **k0sctl** (k0s clusters only — auto-installed if missing)
-- **mkectl** >= 4.1.1 (MKE4K clusters only — auto-installed if missing)
-- **Helm** >= 3 (MKE4K clusters only, for CCM/CSI) - [install](https://helm.sh/docs/intro/install/)
-- **OpenStack CLI** (optional, for manual operations)
-
-### OpenStack Requirements
-- OpenStack project with sufficient quotas + user credentials (openstack.rc)
-- Network access to OpenStack API endpoints
-
-##  Quick Start
-
-### 0. Install dependencies
-
-Create the virtual environment and install the Python dependencies:
+Each mkectl version belongs to one MKE 4 release. Check the latest release in
+the [MKE 4 release notes](https://docs.mirantis.com/mke4k/latest/release-notes/)
+and install the matching mkectl, for example on Linux:
 
 ```bash
-uv sync
+curl -fsSLO https://packages.mirantis.com/caas/mkectl_v4.2.2_linux_x86_64.tar.gz
+curl -fsSLO https://packages.mirantis.com/caas/mkectl_v4.2.2_checksums.txt
+grep linux_x86_64 mkectl_v4.2.2_checksums.txt | sha256sum -c -
+tar -xzf mkectl_v4.2.2_linux_x86_64.tar.gz && sudo install mkectl /usr/local/bin/
 ```
 
-(`uv run` also syncs automatically, so this step is optional but recommended.)
+Set the same version in `TF_VAR_mke_version` when it differs from the default
+in `tofu/1-infra/variables.tf`.
 
-### 1. Environment Setup
+## Configuration
 
-Copy the example environment file and fill in your values. Secrets go in as
-1Password references (`op://vault/item/field`), never as values:
+All settings and secrets reach the tools as environment variables. Nothing
+site-specific is committed.
+
+- **With 1Password**: copy `.env.op.example` to `.env.op` and point each line
+  at a 1Password field. The Taskfile resolves them with `op run`.
+- **Without 1Password**: export the same variables in your shell.
+
+[docs/secrets.md](docs/secrets.md) lists every variable, the items to create,
+and how the application credentials, SSH key, admin password and kubeconfig
+are handled.
+
+## Running the phases
 
 ```bash
-cp env.op.example env.op
-# Edit env.op: plain settings as values, secrets as op:// references
+task check            # tools, settings, both OpenStack logins, SSH key
+
+task infra:plan       # phase 1: review the plan
+task infra:apply
+
+task cluster:apply    # phase 2: MKE 4 with k0rdent Enterprise
+
+task addons:secret    # phase 3: cloud-config Secret for the CCM and CSI
+task addons:apply
+
+task verify           # nodes, k0rdent, OpenStack templates, add-ons
+task kubectl -- get pods -A
 ```
 
-Run every `xctl.py` command under `op run`, which resolves the references in
-memory and passes them to xctl as environment variables:
+`task --list` shows every task. Tear down in reverse order:
+`task addons:destroy`, then `task infra:destroy`.
 
-```bash
-op run --env-file=env.op -- uv run xctl.py deploy_all
-```
+### Access
 
-No secret is written to disk: not the OpenStack password, not the application
-credential for the CCM/CSI, not an SSH private key. Without 1Password, export
-the same variables in your shell instead. [docs/secrets.md](docs/secrets.md)
-covers both ways, the SSH key, tofu state encryption and DNS through
-`/etc/hosts`.
+The API and the MKE 4 dashboard are on the load balancer
+(`tofu -chdir=tofu/1-infra output api_address`): the API on port 6443, the
+dashboard on 443. Log in as `admin` with the password from
+`MKE_ADMIN_PASSWORD`. The load balancer is internal to the node subnet unless
+`TF_VAR_lb_floating_ip_pool` names an external network.
 
-The commands below leave out the `op run --env-file=env.op --` prefix for
-readability.
+### Network access
 
-### 2. Configuration
-
-Copy the example tfvars file (it is gitignored and won't exist on a fresh clone), then edit it to configure your deployment:
-
-```bash
-cp terraform.tfvars.example terraform.tfvars
-# Edit terraform.tfvars for your environment
-```
-
-Key settings in `terraform.tfvars`:
-
-```bash
-# Cluster Configuration
-cluster_type = "k0s"  # mke4k or k0s
-resource_prefix = "your initials" # Prefix for all resource names, use your initials so the OpenStack admin can track resources
-cluster_name = "k0s"              # Name of the k8s cluster 
-
-# OpenStack Configuration
-openstack_auth_url = "https://your-keystone-url"
-
-# SSH access: public keys only, the private key stays in your SSH agent
-ssh_authorized_keys = ["ssh-ed25519 AAAA... you@example.com"]
-
-# Infrastructure Configuration
-controller_count = 3
-worker_count = 3 # use 0 if you need a minimala k0rdent setup
-control_plane_flavor = "m1.xlarge"
-worker_flavor = "m1.xlarge"
-image_name = "ubuntu-22.04"
-```
-
-### 3. Deploy all / Destroy all - fully automated
-
-| Command | Description |
-|---------|-------------|
-| `uv run xctl.py deploy_all` | Complete deployment: checks → infra → cluster → CCM/CSI → cleanup |
-| `uv run xctl.py destroy_all` | Complete destruction of all resources |
-
-```bash
-# One command to deploy all the infra, the kubernetes, the ccm and to display the access 
-uv run xctl.py deploy_all
-
-# One command to destroy all and remove all the created manifests, logs, artifacts...
-uv run xctl.py destroy_all
-```
-
-## 🛠️ Optional if you want to deploy step by step
-
-### Step-by-Step Functions
-
-| Command | Description |
-|---------|-------------|
-| `uv run xctl.py check_prerequisites` | Run pre-deployment checks |
-| `uv run xctl.py deploy_infra` | Deploy OpenStack infrastructure |
-| `uv run xctl.py deploy_k8s` | Deploy k0s or MKE4K cluster |
-| `uv run xctl.py setup_kubeconfig` | Generate kubeconfig file |
-| `uv run xctl.py deploy_ccm` | Deploy OpenStack CCM and CSI |
-| `uv run xctl.py remove_floating_ips` | Remove floating IPs from OpenStack |
-| `uv run xctl.py verify_cluster` | Verify cluster deployment |
-
-### Utility Functions
-
-| Command | Description |
-|---------|-------------|
-| `uv run xctl.py remove_from_known_hosts` | Clean SSH known_hosts entries |
-| `uv run xctl.py cluster_access` | Display cluster access credentials |
-| `uv run xctl.py extract_openstack_ca_cert` | Extracts CA certificate from OpenStack |
-
-## 📊 Deployment Process
-
-### Complete Deployment Flow (`deploy_all`)
-
-1. **Pre-flight Checks** - Verify tools, credentials, and infrastructure status
-2. **Infrastructure Deployment** - Create OpenStack resources (networks, instances, etc.)
-3. **Cluster Deployment** - Deploy k0s or MKE4K using generated configuration
-4. **Kubeconfig Setup** - Generate and configure cluster access
-5. **Cluster Verification** - Verify nodes and basic functionality
-6. **CCM/CSI Deployment** - Install OpenStack Cloud Controller Manager and CSI
-7. **Floating IP Cleanup** - Remove floating IPs to reduce costs
-8. **Access Summary** - Display all access credentials and URLs
-
-### Cluster Types
-
-#### MKE4K Deployment
-- Uses `mkectl` for deployment
-- Generates admin credentials automatically; the admin password is shown once
-  on the console and is not written to the log, so store it in 1Password
-- Provides web UI, Grafana, MinIO, and Dex
-- Logs saved to `mkectl.logs` (admin password redacted)
-
-#### k0s Deployment
-- Uses `k0sctl` for deployment
-- Standard Kubernetes distribution
-- Logs saved to `k0sctl.logs`
-
-## 🔐 Access Credentials
-
-### MKE4K Access Details - will be displayed after the end of the deployment
-
-After successful deployment, you'll get access to:
-
-- **Admin Portal**: `https://<load-balancer-ip>`
-  - Username: `admin`
-  - Password: Auto-generated
-
-- **Grafana Dashboard**: `https://<load-balancer-ip>/grafana/`
-  - Credentials extracted from Kubernetes secrets
-
-- **MinIO Storage**: `https://<load-balancer-ip>/minio/`
-  - Credentials extracted from Kubernetes secrets
-
-- **Dex Authentication**: `https://<load-balancer-ip>/dex`
-  - Configure with external identity provider
-
-### k0s Access
-
-- **Kubeconfig**: `./kubeconfigs/management`
-- **API Endpoint**: `https://<load-balancer-ip>:6443`
-
-## 📁 Generated Files
-
-| File | Description |
-|------|-------------|
-| `kubeconfigs/management` | Cluster access configuration |
-| `mkectl.logs` | MKE4K deployment logs (admin password redacted) |
-| `k0sctl.logs` | k0s deployment logs |
-| `k0sctl.yaml` / `mkectl.yaml` | Cluster config from the tofu outputs `k0sctl_yaml` / `mkectl_yaml`; no secrets in it |
-| `terraform.tfstate` | OpenTofu state file (encrypted when `TF_ENCRYPTION` is set) |
-
-##  OpenStack Integration
-
-### Cloud Controller Manager (CCM)
-- Automatically configures node addresses
-- Manages load balancers
-- Handles node lifecycle events
-
-### Container Storage Interface (CSI)
-- Provides block storage via OpenStack Cinder
-- Supports volume provisioning and attachment
-- Enables persistent volume claims
-
-### Network Configuration
-- Creates private network with router
-- Configures security groups
-- Sets up floating IPs for external access
-
-### Log Files
-
-- **MKE4K**: Check `mkectl.logs` for deployment issues
-- **k0s**: Check `k0sctl.logs` for deployment issues
-- **OpenTofu**: Use `tofu plan` and `tofu apply` (under `op run`) for infrastructure issues
-
-##  Cleanup
-
-### Complete Cleanup
-```bash
-uv run xctl.py destroy_all
-```
-
-This will:
-- Destroy all OpenStack resources
-- Remove all generated files
-- Clean up logs and configurations
-
-### Partial Cleanup
-```bash
-# Remove only floating IPs
-uv run xctl.py remove_floating_ips
-
-# Clean SSH known_hosts
-uv run xctl.py remove_from_known_hosts
-```
-
-## Architecture Diagrams
-
-### High Availability Setup for mke4k
-```
-                        ┌───────────────────┐
-                        │  Load Balancer    │
-                        │  (Octavia LB)     │
-                        │                   │
-                        │ Ports: 6443       │
-                        │        443 (nginx)│
-                        │        9443       │
-                        └───────────────────┘
-                                 │
-            ┌────────────────────┼────────────────────┐
-            │                    │                    │
-   ┌──────────────────┐ ┌──────────────────┐ ┌──────────────────┐
-   │  Controller 1    │ │  Controller 2    │ │  Controller 3    │
-   │                  │ │                  │ │                  │
-   │ - k0s controller │ │ - k0s controller │ │ - k0s controller │
-   └──────────────────┘ └──────────────────┘ └──────────────────┘
-            │                    │                    │
-            └────────────────────┼────────────────────┘
-                                 │
-                       ┌──────────────────┐
-                       │  Cluster Network │
-                       │ e.g 10.0.1.0/24  │
-                       └──────────────────┘
-                                 │
-        ┌─────────────────┐      │      ┌─────────────────┐
-        │    Worker 1     │──────┼──────│    Worker 2     │
-        │                 │      │      │                 │
-        │ - k0s worker    │      │      │ - k0s worker    │
-        └─────────────────┘      │      └─────────────────┘
-                                 │
-                        ┌─────────────────┐
-                        │   Bastion Host  │
-                        │    (Ubuntu)     │
-                        │   SSH Gateway   │
-                        │    (optional)   │
-                        └─────────────────┘
-```
-
-### High Availability Setup for k0s
-```
-                        ┌─────────────────┐
-                        │  Load Balancer  │
-                        │  (Octavia LB)   │
-                        │                 │
-                        │ Ports: 6443     │
-                        │        8132     │
-                        │        9443     │
-                        └─────────────────┘
-                                 │
-            ┌────────────────────┼────────────────────┐
-            │                    │                    │
-   ┌──────────────────┐ ┌──────────────────┐ ┌──────────────────┐
-   │  Controller 1    │ │  Controller 2    │ │  Controller 3    │
-   │                  │ │                  │ │                  │
-   │ - k0s controller │ │ - k0s controller │ │ - k0s controller │
-   └──────────────────┘ └──────────────────┘ └──────────────────┘
-            │                    │                    │
-            └────────────────────┼────────────────────┘
-                                 │
-                       ┌──────────────────┐
-                       │  Cluster Network │
-                       │ e.g 10.0.1.0/24  │
-                       └──────────────────┘
-                                 │
-        ┌─────────────────┐      │      ┌─────────────────┐
-        │    Worker 1     │──────┼──────│    Worker 2     │
-        │                 │      │      │                 │
-        │ - k0s worker    │      │      │ - k0s worker    │
-        └─────────────────┘      │      └─────────────────┘
-                                 │
-                        ┌─────────────────┐
-                        │   Bastion Host  │
-                        │    (Ubuntu)     │
-                        │   SSH Gateway   │
-                        │    (optional)   │
-                        └─────────────────┘
-```
-
-## ➡️ Next: Phase 2 — k0rdent Enterprise
-
-Once Phase 1 is complete and `kubectl get nodes` shows all nodes `Ready`, continue to
-**[`k0rdent/README.md`](k0rdent/README.md)** to:
-
-1. Install **k0rdent Enterprise** (KCM) on this cluster — the management cluster
-2. Configure OpenStack **credentials** so k0rdent can provision **child clusters**
-3. Provision a **child cluster** on OpenStack
-4. Deploy the **MSR service stack** (cert-manager → Traefik → MSR) onto the child
-
-> Tip: for a minimal k0rdent management cluster, set `worker_count = 0` in `terraform.tfvars`
-> (controllers are schedulable).
-
-## Support & Documentation
-
-- **k0rdent Enterprise**: [k0rdent Enterprise documentation](https://docs.mirantis.com/k0rdent-enterprise/latest/)
-- **k0s**: [k0s documentation](https://docs.k0sproject.io/)
-- **MKE4k**: [MKE4k documentation](https://docs.mirantis.com/mke/4.0/)
-- **k0sctl**: [k0sctl repository](https://github.com/k0sproject/k0sctl)
-- **OpenStack CCM**: [cloud-provider-openstack](https://github.com/kubernetes/cloud-provider-openstack)
-- **Terraform OpenStack**: [terraform-provider-openstack](https://registry.terraform.io/providers/terraform-provider-openstack/openstack)
-
----
-
-**Note**: This tool is designed for development and testing environments. For production use, ensure proper security hardening and backup procedures are in place.
+The security group admits traffic only from the node subnet: node-to-node
+traffic, the jump host and the Octavia load balancer. The nodes get no
+floating IPs. mkectl reaches the nodes over SSH, through
+`TF_VAR_ssh_bastion_address` when set.

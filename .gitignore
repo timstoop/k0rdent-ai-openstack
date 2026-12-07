@@ -4,14 +4,16 @@
 .env
 .env.local
 .env.*.local
-# op:// references and site values; copy from env.op.example
+# op:// references for this site; copy from .env.op.example
+.env.op
 env.op
+.envrc
 
 # OpenStack openrc credential scripts
 *openrc*.sh
 
-# Real Terraform config / endpoints — commit terraform.tfvars.example instead
-terraform.tfvars
+# Site values belong in 1Password, referenced from .env.op; never in a tfvars file
+*.tfvars
 
 # Generic secret material
 *.key
@@ -33,8 +35,7 @@ ssh-key.pub
 *.tfstate.*
 .terraform/
 tfplan*
-*.tfvars.backup
-# (.terraform.lock.hcl is intentionally committed — pins provider versions)
+# (.terraform.lock.hcl is intentionally committed: it pins provider versions)
 
 # =============================================================================
 # Kubernetes / generated cluster configs
@@ -45,28 +46,14 @@ kubeconfig-*
 *-kubeconfig
 kubeconfigs/
 
-# Generated from *.yaml.tpl
-k0sctl.yaml
-mkectl.yaml
-manifests/secret-*.yaml
-manifests/secret-openstack-cloud-config.yaml
-
-# =============================================================================
-# Python / uv
-# =============================================================================
-.venv/
-__pycache__/
-*.pyc
-# (uv.lock is intentionally committed — reproducible installs)
+# Rendered by scripts/cluster-apply.sh (no secrets, but site values)
+mke4.yaml
 
 # =============================================================================
 # Logs & temp
 # =============================================================================
 *.logs
 *.log
-mkectl.logs
-k0sctl.logs
-deploy_all.run.log
 /tmp/
 *.tmp
 *.temp

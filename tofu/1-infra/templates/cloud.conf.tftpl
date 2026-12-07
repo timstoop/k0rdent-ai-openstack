@@ -1,0 +1,26 @@
+# OpenStack cloud.conf for the cloud controller manager and Cinder CSI.
+# Rendered by tofu/1-infra without credentials: the $${...} placeholders are
+# filled in memory by scripts/cloud-config-secret.sh from the environment.
+[Global]
+auth-url="$${OS_AUTH_URL}"
+application-credential-id="$${CCM_APP_CREDENTIAL_ID}"
+application-credential-secret="$${CCM_APP_CREDENTIAL_SECRET}"
+region="$${OS_REGION_NAME}"
+
+[Networking]
+internal-network-name="${network_name}"
+
+[LoadBalancer]
+subnet-id="${subnet_id}"
+%{ if floating_network_id != "" ~}
+floating-network-id="${floating_network_id}"
+%{ endif ~}
+use-octavia="true"
+create-monitor="true"
+
+[BlockStorage]
+bs-version="v3"
+ignore-volume-az="true"
+
+[Metadata]
+search-order="configDrive,metadataService"
