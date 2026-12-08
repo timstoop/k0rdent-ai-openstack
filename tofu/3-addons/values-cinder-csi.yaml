@@ -1,0 +1,19 @@
+secret:
+  enabled: true
+  create: false
+  name: openstack-cloud-config
+# The default StorageClass deletes a volume with its PVC, so test clusters do
+# not fill the project's volume quota. Use csi-cinder-sc-retain for data
+# that must outlive its PVC.
+storageClass:
+  enabled: true
+  delete:
+    isDefault: true
+    allowVolumeExpansion: true
+  retain:
+    isDefault: false
+    allowVolumeExpansion: true
+csi:
+  plugin:
+    nodePlugin:
+      kubeletDir: /var/lib/kubelet

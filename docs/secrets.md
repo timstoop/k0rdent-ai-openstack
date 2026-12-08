@@ -1,96 +1,122 @@
 # Secrets
 
-No secret in this repository is ever written to disk: not in a file, not in a
-generated manifest, not in tofu state. Secrets live in a password manager and
-reach the tools as environment variables, only for the duration of a command.
+No secret in this repository is written to a file, a rendered config or tofu
+state. Secrets live in a password manager and reach the tools as environment
+variables, only for the duration of one command.
 
 | Secret | Variable | Used by |
 |--------|----------|---------|
-| OpenStack login | `OS_PASSWORD` (or `OS_APPLICATION_CREDENTIAL_*`) | tofu, openstack CLI |
-| Application credential for the CCM and Cinder CSI | `CLOUD_APP_CREDENTIAL_ID`, `CLOUD_APP_CREDENTIAL_SECRET` | xctl (cloud-config Secret) |
-| SSH private key for the nodes | SSH agent, or `SSH_DEPLOY_KEY` | k0sctl, mkectl |
-| MKE4 OIDC client secret | `OIDC_CLIENT_SECRET` | xctl (mkectl config) |
-| Phase 2 secrets (registry token, Keycloak, JupyterHub, MSR) | see `env.op.example` | `envsubst` in `k0rdent/` |
+| Your own OpenStack project login | `IDENTITY_OS_USERNAME`, `IDENTITY_OS_PASSWORD` (plus `IDENTITY_OS_USER_DOMAIN_NAME`, `IDENTITY_OS_PROJECT_ID`) | tofu/0-identity |
+| Secrets for the two application credentials | `TF_VAR_tofu_appcred_secret`, `TF_VAR_ccm_appcred_secret` | tofu/0-identity (write-only) |
+| OpenStack login (application credential) | `OS_APPLICATION_CREDENTIAL_ID`, `OS_APPLICATION_CREDENTIAL_SECRET` | tofu |
+| Application credential for the CCM and Cinder CSI | `CCM_APP_CREDENTIAL_ID`, `CCM_APP_CREDENTIAL_SECRET` | `task addons:secret` |
+| SSH private key for the nodes | `SSH_DEPLOY_KEY`, or your SSH agent | mkectl |
+| MKE 4 admin password | `MKE_ADMIN_PASSWORD` | `task cluster:apply` |
+| Cluster-admin kubeconfig | 1Password document `KUBECONFIG_OP_ITEM`, or `KUBECONFIG` | kubectl, tofu/3-addons |
 | tofu state passphrase | `TF_ENCRYPTION` | tofu |
+
+Site settings (network names, flavors, image ID, name prefix) are not secret,
+but they identify the site. In a public repository they go into the password
+manager as well, so `.env.op` holds only references.
 
 ## With 1Password
 
-`env.op` (gitignored, copied from `env.op.example`) holds plain settings as
-values and every secret as a reference, `op://<vault>/<item>/<field>`. `op run`
-resolves the references in memory and starts the command with them in its
-environment:
+Copy `.env.op.example` to `.env.op` (gitignored) and point every value at a
+field in 1Password, `op://<vault>/<item>/<field>`. A vault whose name contains a
+slash is referenced by its ID. The Taskfile runs each task under
+`op run --env-file=.env.op`, which resolves the references in memory. With
+more than one 1Password account signed in, set `OP_ACCOUNT` (for example in a
+gitignored `.envrc` for direnv).
 
-```bash
-op run --env-file=env.op -- uv run xctl.py deploy_all
-op run --env-file=env.op -- tofu plan
-op run --env-file=env.op -- bash          # a shell for the openstack CLI and Phase 2
-```
+The items to create:
 
-Inside that shell `op run` masks secret values in the output. Lines in `env.op`
-are `KEY=value` without an `export` prefix; `${VAR}` refers to an earlier line.
+- **Your project login** (category Login, fields `username`, `password`).
+- **tofu application credential** and **CCM application credential**
+  (category API Credential, fields `username` and `credential`). Fill
+  `credential` with a random secret and leave `username` empty:
+  `task identity:apply` writes the credential ID there. See "Application
+  credentials" below.
+- **SSH key** (category SSH Key). `op item create --category ssh
+  --ssh-generate-key ed25519 --title <name> --vault <vault>` generates it in
+  1Password; its `public key` field becomes the Nova keypair.
+- **MKE admin** (category Password, a generated password).
+- **settings** (one text field per `TF_VAR_*` line in `.env.op.example`).
+
+`task cluster:apply` stores the cluster-admin kubeconfig that mkectl writes as
+the 1Password document named in `KUBECONFIG_OP_ITEM`, and removes the local
+file. Later tasks copy it into a private temporary directory for the length of
+one command (`scripts/with-kubeconfig.sh`).
 
 ## Without 1Password
 
 Export the same variables in your shell from your own secret store, for
-example:
+example with `pass`:
 
 ```bash
-export OS_PASSWORD="$(pass show openstack/password)"
-export CLOUD_APP_CREDENTIAL_ID=... CLOUD_APP_CREDENTIAL_SECRET="$(pass show openstack/ccm-secret)"
+export OS_APPLICATION_CREDENTIAL_SECRET="$(pass show openstack/tofu-app-credential)"
 ```
 
-and the plain settings from `env.op.example` with `export` in front. Keep real
-secret values out of files, including a sourced `.env`.
+and the settings with `export TF_VAR_...=...`. With no `.env.op` present, the
+Taskfile runs every command directly in that environment. Leave
+`KUBECONFIG_OP_ITEM` unset: `task cluster:apply` then leaves the kubeconfig in
+`~/.mke/mke.kubeconf`; move it to your secret store and point `KUBECONFIG` at
+it while you work. Keep real secret values out of files, including a sourced
+`.env`.
+
+## Application credentials
+
+`tofu/0-identity` creates both, `<name prefix>-tofu` and `<name prefix>-ccm`,
+restricted, with the roles `member` and `load-balancer_member` and the expiry
+in `variables.tf`. It logs in with your own project login
+(`scripts/identity-env.sh` maps the `IDENTITY_OS_*` variables to a password
+login): a restricted application credential cannot create other
+credentials.
+
+The secrets are generated in the password manager first and reach tofu as
+ephemeral variables, which feed the write-only `secret_wo` attribute. They are
+not stored in tofu state or in the plan file. After the apply,
+`scripts/appcred-ids-to-op.sh` writes each credential ID into the `username`
+field of its item (`APPCRED_OP_VAULT`, `TOFU_APPCRED_OP_ITEM`,
+`CCM_APPCRED_OP_ITEM`).
+
+```bash
+task identity:plan
+task identity:apply
+```
+
+- Your login needs the `load-balancer_member` role in the project: tofu and
+  the CCM both manage Octavia load balancers.
+- To rotate a secret, change it in the password manager and raise
+  `secret_version`. Both credentials are then replaced and get new IDs, which
+  the apply writes back.
+
+The CCM credential goes into the cluster as `kube-system/openstack-cloud-config`
+(`task addons:secret`), filled into the cloud.conf from tofu/1-infra in memory
+and sent to `kubectl apply -f -` on stdin.
 
 ## SSH key
 
-tofu only receives public keys (`ssh_authorized_keys` in `terraform.tfvars`).
-The first key is also registered as the OpenStack keypair. The private key
-stays in an SSH agent, which k0sctl and mkectl use; the generated
-`k0sctl.yaml` and `mkectl.yaml` contain no key path.
+tofu receives only the public key (`TF_VAR_ssh_public_key`), registered as the
+Nova keypair. The private key stays in 1Password or your SSH agent. With
+`SSH_DEPLOY_KEY` set, the scripts start a private ssh-agent holding only that
+key for one hour and stop it when they exit; otherwise they use the agent in
+`SSH_AUTH_SOCK`. When the nodes are reachable only through a jump host, set
+`TF_VAR_ssh_bastion_address` and `TF_VAR_ssh_bastion_user`; the agent must
+also hold a key for that host.
 
-Two ways to provide the private key:
+## MKE 4 admin password
 
-- **An agent you already run**: the 1Password SSH agent, a YubiKey, or
-  `ssh-agent`. xctl uses the agent in `SSH_AUTH_SOCK` and checks that it
-  holds keys. An agent that offers many keys can hit the server's
-  `MaxAuthTries`; the next option avoids that.
-- **`SSH_DEPLOY_KEY`**: set it in `env.op` to the private key reference, for
-  example `op://<vault>/<ssh key item>/private key?ssh-format=openssh`. xctl
-  then starts its own agent with only that key, for one hour, and stops it
-  when it exits.
-
-To create the key in 1Password:
-`op item create --category ssh --ssh-generate-key ed25519 --title <name> --vault <vault>`.
-Copy its public key (`op read "op://<vault>/<name>/public key"`) into
-`ssh_authorized_keys`.
-
-## Application credential for the CCM and CSI
-
-The OpenStack cloud controller manager and the Cinder CSI driver authenticate
-with an application credential. Create it yourself in Horizon (Identity >
-Application Credentials) or with
-`openstack application credential create --expiration <date> <name>`, logged
-in with your project login:
-
-- Set an expiry date that covers the PoC.
-- Leave it unrestricted only if you need it to create other credentials: an
-  application credential created with restrictions cannot create another one.
-- The CCM manages Octavia load balancers, so the login needs the
-  `load-balancer_member` role in the project.
-
-Store the ID and secret in 1Password and reference them as
-`CLOUD_APP_CREDENTIAL_ID` and `CLOUD_APP_CREDENTIAL_SECRET`. xctl fills them
-into the cloud.conf from the tofu output `ccm_cloud_conf` and applies the
-Secret (`kube-system/cloud-config` for k0s, `kube-system/openstack-cloud-config`
-for MKE4K) through `kubectl apply -f -`.
+`task cluster:apply` passes `MKE_ADMIN_PASSWORD` to `mkectl apply
+--admin-password`. Generate it in the password manager before the first
+install. mkectl takes it as a command-line flag, so it is visible to local
+processes on your machine for the length of the apply.
 
 ## tofu state encryption
 
-tofu state holds the outputs and resource attributes of the deployment.
-OpenTofu encrypts state and plan files when `TF_ENCRYPTION` is set; Terraform
-cannot. Keep the passphrase in 1Password and render the setting into the
-environment, never into a file. A template, `tf-encryption.tpl`:
+tofu state holds resource attributes and outputs, no secrets, but it does hold
+site details. OpenTofu encrypts state and plan files when `TF_ENCRYPTION` is
+set. Keep the passphrase in the password manager and render the setting into
+the environment, never into a file. A template, `tf-encryption.tpl`:
 
 ```hcl
 key_provider "pbkdf2" "main" {
@@ -113,16 +139,15 @@ plan {
 export TF_ENCRYPTION="$(op inject -i tf-encryption.tpl)"
 ```
 
-State that already exists unencrypted needs a one-time migration with a
-`method "unencrypted"` fallback; see the
-[OpenTofu state encryption docs](https://opentofu.org/docs/language/state/encryption/).
+Each phase keeps its own local state in its directory (`tofu/1-infra`,
+`tofu/3-addons`).
 
 ## DNS for the OpenStack endpoints
 
-If the OpenStack API hostnames (Keystone, Nova, Octavia, Cinder) do not resolve
-from your machine, add them to `/etc/hosts` instead of changing your DNS
-setup:
+If an OpenStack API hostname (for example Cinder or Designate) does not
+resolve from your machine, add it to `/etc/hosts` rather than changing your
+DNS setup:
 
 ```text
-<api ip>  keystone.example.org nova.example.org octavia.example.org cinder.example.org
+<api ip>  cinder.example.org designate.example.org
 ```

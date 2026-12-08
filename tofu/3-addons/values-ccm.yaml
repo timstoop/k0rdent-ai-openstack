@@ -1,7 +1,7 @@
 secret:
   enabled: true
-  name: openstack-cloud-config
   create: false
+  name: openstack-cloud-config
 nodeSelector:
   node-role.kubernetes.io/control-plane: "true"
 tolerations:

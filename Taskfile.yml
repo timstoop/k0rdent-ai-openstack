@@ -1,0 +1,95 @@
+version: '3'
+
+# Phases of the deployment, in order. `task --list` shows every task.
+#
+# With 1Password, every task runs under `op run --env-file=.env.op`, which
+# resolves the op:// references into the environment for that command only.
+# Without 1Password (no .env.op), export the same variables yourself; see
+# docs/secrets.md.
+
+vars:
+  OP_RUN:
+    sh: test -f .env.op && echo "op run --env-file={{.ROOT_DIR}}/.env.op --" || echo ""
+  IDENTITY: '{{.ROOT_DIR}}/tofu/0-identity'
+  INFRA: '{{.ROOT_DIR}}/tofu/1-infra'
+  ADDONS: '{{.ROOT_DIR}}/tofu/3-addons'
+
+tasks:
+  check:
+    desc: Check tools, credentials and the OpenStack login before a deploy
+    cmds:
+      - '{{.OP_RUN}} scripts/check.sh'
+
+  identity:plan:
+    desc: 'Phase 0: plan the two application credentials (logs in with your own project login)'
+    dir: '{{.IDENTITY}}'
+    cmds:
+      - '{{.OP_RUN}} {{.ROOT_DIR}}/scripts/identity-env.sh tofu init -upgrade=false'
+      - '{{.OP_RUN}} {{.ROOT_DIR}}/scripts/identity-env.sh tofu plan -out=tfplan'
+
+  identity:apply:
+    desc: 'Phase 0: apply the plan made by identity:plan, then write the credential IDs to 1Password'
+    dir: '{{.IDENTITY}}'
+    cmds:
+      - '{{.OP_RUN}} {{.ROOT_DIR}}/scripts/identity-env.sh tofu apply tfplan'
+      - '{{.OP_RUN}} {{.ROOT_DIR}}/scripts/appcred-ids-to-op.sh'
+
+  identity:destroy:
+    desc: 'Phase 0: delete the two application credentials'
+    dir: '{{.IDENTITY}}'
+    prompt: This deletes the application credentials every later phase logs in with. Continue?
+    cmds:
+      - '{{.OP_RUN}} {{.ROOT_DIR}}/scripts/identity-env.sh tofu destroy'
+
+  infra:plan:
+    desc: 'Phase 1: plan the OpenStack resources (nodes, security group, load balancer)'
+    dir: '{{.INFRA}}'
+    cmds:
+      - '{{.OP_RUN}} tofu init -upgrade=false'
+      - '{{.OP_RUN}} tofu plan -out=tfplan'
+
+  infra:apply:
+    desc: 'Phase 1: apply the plan made by infra:plan'
+    dir: '{{.INFRA}}'
+    cmds:
+      - '{{.OP_RUN}} tofu apply tfplan'
+
+  infra:destroy:
+    desc: 'Phase 1: destroy the OpenStack resources (destroy the cluster add-ons first)'
+    dir: '{{.INFRA}}'
+    prompt: This deletes the mothership's VMs, volumes and load balancer. Continue?
+    cmds:
+      - '{{.OP_RUN}} tofu destroy'
+
+  cluster:apply:
+    desc: 'Phase 2: install or update MKE 4 (with k0rdent Enterprise) with mkectl'
+    cmds:
+      - '{{.OP_RUN}} scripts/cluster-apply.sh'
+
+  kubectl:
+    desc: 'Run kubectl against the mothership, for example: task kubectl -- get nodes'
+    cmds:
+      - '{{.OP_RUN}} scripts/with-kubeconfig.sh kubectl {{.CLI_ARGS}}'
+
+  addons:secret:
+    desc: 'Phase 3: create the cloud-config Secret the CCM and Cinder CSI read'
+    cmds:
+      - '{{.OP_RUN}} scripts/with-kubeconfig.sh scripts/cloud-config-secret.sh'
+
+  addons:apply:
+    desc: 'Phase 3: install the OpenStack CCM and Cinder CSI (default StorageClass)'
+    dir: '{{.ADDONS}}'
+    cmds:
+      - '{{.OP_RUN}} tofu init -upgrade=false'
+      - '{{.OP_RUN}} {{.ROOT_DIR}}/scripts/with-kubeconfig.sh tofu apply'
+
+  addons:destroy:
+    desc: 'Phase 3: remove the CCM and Cinder CSI'
+    dir: '{{.ADDONS}}'
+    cmds:
+      - '{{.OP_RUN}} {{.ROOT_DIR}}/scripts/with-kubeconfig.sh tofu destroy'
+
+  verify:
+    desc: Show nodes, k0rdent templates and add-on status
+    cmds:
+      - '{{.OP_RUN}} scripts/with-kubeconfig.sh scripts/verify.sh'
