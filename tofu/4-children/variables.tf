@@ -115,7 +115,7 @@ variable "standalone_subnet_cidr" {
 }
 
 variable "standalone_dns_nameservers" {
-  description = "DNS servers for that network; empty uses the OpenStack default."
+  description = "DNS servers for that network. Empty leaves the subnet without DNS servers, and then the nodes cannot download k0s; use the ones of the mothership's subnet."
   type        = list(string)
   default     = []
 }

@@ -49,16 +49,19 @@ resource "kubernetes_manifest" "hosted" {
       template   = var.hosted_template
       credential = var.credential_name
       config = {
-        workersNumber  = var.hosted_worker_count
-        flavor         = var.hosted_worker_flavor
-        image          = local.image
-        sshKeyName     = local.ssh_key_name
-        identityRef    = local.identity
-        network        = { filter = { name = var.network_name } }
-        subnets        = [{ filter = { name = var.subnet_name } }]
-        router         = { filter = { name = var.router_name } }
-        ports          = [{ network = { filter = { name = var.network_name } } }]
-        securityGroups = [{ filter = { name = "default" } }]
+        workersNumber = var.hosted_worker_count
+        flavor        = var.hosted_worker_flavor
+        image         = local.image
+        sshKeyName    = local.ssh_key_name
+        identityRef   = local.identity
+        # Without it CAPO looks the external network up itself and fails when
+        # the project sees more than one.
+        externalNetwork = { filter = { name = var.external_network_name } }
+        network         = { filter = { name = var.network_name } }
+        subnets         = [{ filter = { name = var.subnet_name } }]
+        router          = { filter = { name = var.router_name } }
+        ports           = [{ network = { filter = { name = var.network_name } } }]
+        securityGroups  = [{ filter = { name = "default" } }]
       }
     }
   }
