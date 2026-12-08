@@ -101,6 +101,16 @@ k0rdent then creates their servers through the OpenStack Credential.
   workers join the mothership's network. The template has one worker pool, so
   all its workers share one flavor (`TF_VAR_hosted_worker_flavor`), for
   example a GPU flavor.
+- **Extra CPU pool for the hosted child** (`tofu/4-children/cpu_pool.tf`,
+  only when `TF_VAR_hosted_cpu_worker_flavor` is set): CPU-only workers next
+  to that pool, for system services. They are plain Cluster API objects (an
+  OpenStackMachineTemplate, a K0sWorkerConfigTemplate and a
+  MachineDeployment named `<child>-cpu`), copied from the template.
+  k0rdent does not manage this pool, and a template upgrade of the child
+  does not update it. The worker config is copied from the template's at plan
+  time, so after such an upgrade run `task children:plan` and apply to bring
+  the pool to the new k0s version, and compare the other objects with the new
+  template's.
 - **Standalone** (`openstack-standalone-cp`, default name `msr`): its own
   control plane servers on a network CAPO creates
   (`standalone_subnet_cidr`), with a router to `TF_VAR_external_network_name`

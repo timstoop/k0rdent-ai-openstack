@@ -72,6 +72,18 @@ variable "hosted_worker_count" {
   default     = 1
 }
 
+variable "hosted_cpu_worker_flavor" {
+  description = "Flavor of an extra CPU-only worker pool for the hosted child (cpu_pool.tf). Empty: no extra pool."
+  type        = string
+  default     = ""
+}
+
+variable "hosted_cpu_worker_count" {
+  description = "Number of workers in that extra pool."
+  type        = number
+  default     = 1
+}
+
 # --- Standalone child (own control plane VMs, own network)
 
 variable "standalone_cluster_name" {
