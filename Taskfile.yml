@@ -69,27 +69,32 @@ tasks:
   kubectl:
     desc: 'Run kubectl against the mothership, for example: task kubectl -- get nodes'
     cmds:
-      - '{{.OP_RUN}} scripts/with-kubeconfig.sh kubectl {{.CLI_ARGS}}'
+      - '{{.OP_RUN}} scripts/api-tunnel.sh scripts/with-kubeconfig.sh kubectl {{.CLI_ARGS}}'
 
   addons:secret:
     desc: 'Phase 3: create the cloud-config Secret the CCM and Cinder CSI read'
     cmds:
-      - '{{.OP_RUN}} scripts/with-kubeconfig.sh scripts/cloud-config-secret.sh'
+      - '{{.OP_RUN}} scripts/api-tunnel.sh scripts/with-kubeconfig.sh scripts/cloud-config-secret.sh'
 
   addons:apply:
     desc: 'Phase 3: install the OpenStack CCM and Cinder CSI (default StorageClass)'
     dir: '{{.ADDONS}}'
     cmds:
       - '{{.OP_RUN}} tofu init -upgrade=false'
-      - '{{.OP_RUN}} {{.ROOT_DIR}}/scripts/with-kubeconfig.sh tofu apply'
+      - '{{.OP_RUN}} {{.ROOT_DIR}}/scripts/api-tunnel.sh {{.ROOT_DIR}}/scripts/with-kubeconfig.sh tofu apply'
+
+  addons:k0rdent:
+    desc: 'Phase 3: the OpenStack Credential and resource template for k0rdent child clusters'
+    cmds:
+      - '{{.OP_RUN}} scripts/api-tunnel.sh scripts/with-kubeconfig.sh scripts/k0rdent-openstack.sh'
 
   addons:destroy:
     desc: 'Phase 3: remove the CCM and Cinder CSI'
     dir: '{{.ADDONS}}'
     cmds:
-      - '{{.OP_RUN}} {{.ROOT_DIR}}/scripts/with-kubeconfig.sh tofu destroy'
+      - '{{.OP_RUN}} {{.ROOT_DIR}}/scripts/api-tunnel.sh {{.ROOT_DIR}}/scripts/with-kubeconfig.sh tofu destroy'
 
   verify:
     desc: Show nodes, k0rdent templates and add-on status
     cmds:
-      - '{{.OP_RUN}} scripts/with-kubeconfig.sh scripts/verify.sh'
+      - '{{.OP_RUN}} scripts/api-tunnel.sh scripts/with-kubeconfig.sh scripts/verify.sh'

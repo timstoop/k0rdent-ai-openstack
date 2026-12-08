@@ -9,7 +9,7 @@ variables, only for the duration of one command.
 | Your own OpenStack project login | `IDENTITY_OS_USERNAME`, `IDENTITY_OS_PASSWORD` (plus `IDENTITY_OS_USER_DOMAIN_NAME`, `IDENTITY_OS_PROJECT_ID`) | tofu/0-identity |
 | Secrets for the two application credentials | `TF_VAR_tofu_appcred_secret`, `TF_VAR_ccm_appcred_secret` | tofu/0-identity (write-only) |
 | OpenStack login (application credential) | `OS_APPLICATION_CREDENTIAL_ID`, `OS_APPLICATION_CREDENTIAL_SECRET` | tofu |
-| Application credential for the CCM and Cinder CSI | `CCM_APP_CREDENTIAL_ID`, `CCM_APP_CREDENTIAL_SECRET` | `task addons:secret` |
+| Application credential for the CCM, Cinder CSI and k0rdent child clusters | `CCM_APP_CREDENTIAL_ID`, `CCM_APP_CREDENTIAL_SECRET` | `task addons:secret`, `task addons:k0rdent` |
 | SSH private key for the nodes | `SSH_DEPLOY_KEY`, or your SSH agent | mkectl |
 | MKE 4 admin password | `MKE_ADMIN_PASSWORD` | `task cluster:apply` |
 | Cluster-admin kubeconfig | 1Password document `KUBECONFIG_OP_ITEM`, or `KUBECONFIG` | kubectl, tofu/3-addons |
@@ -92,7 +92,11 @@ task identity:apply
 
 The CCM credential goes into the cluster as `kube-system/openstack-cloud-config`
 (`task addons:secret`), filled into the cloud.conf from tofu/1-infra in memory
-and sent to `kubectl apply -f -` on stdin.
+and sent to `kubectl apply -f -` on stdin. `task addons:k0rdent` puts the
+same credential into a `clouds.yaml` Secret in `k0rdent` (MKE 4's k0rdent namespace), also on stdin,
+for the k0rdent Credential `openstack-cluster-identity-cred`: k0rdent creates
+the child clusters' servers with it and copies it into each child's
+cloud.conf.
 
 ## SSH key
 
