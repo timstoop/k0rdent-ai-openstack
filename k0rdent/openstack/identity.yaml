@@ -1,0 +1,18 @@
+# The k0rdent Credential for OpenStack child clusters. It points at the
+# clouds.yaml Secret that scripts/k0rdent-openstack.sh creates; a
+# ClusterDeployment names it in spec.credential.
+# Source: k0rdent docs, admin/installation/prepare-mgmt-cluster/openstack.md.
+apiVersion: k0rdent.mirantis.com/v1beta1
+kind: Credential
+metadata:
+  name: openstack-cluster-identity-cred
+  namespace: k0rdent
+  labels:
+    k0rdent.mirantis.com/component: "kcm"
+spec:
+  description: OpenStack application credential for child clusters
+  identityRef:
+    apiVersion: v1
+    kind: Secret
+    name: openstack-cloud-config
+    namespace: k0rdent

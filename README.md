@@ -9,12 +9,12 @@ separate step with its own tofu state, run through a Taskfile.
 | 0. Identity | The two application credentials the later phases log in with, secrets generated in 1Password | `tofu/0-identity` |
 | 1. Infrastructure | Nodes (boot volumes, created by Nova from the image), a security group, an Octavia load balancer for the API, join API and ingress | `tofu/1-infra` |
 | 2. Cluster | MKE 4 on those nodes, which includes k0rdent Enterprise | `mkectl apply` (`scripts/cluster-apply.sh`) |
-| 3. Add-ons | OpenStack cloud controller manager (LoadBalancer Services) and Cinder CSI (default StorageClass) | `tofu/3-addons` |
+| 3. Add-ons | OpenStack cloud controller manager (LoadBalancer Services), Cinder CSI (default StorageClass), and the OpenStack Credential k0rdent uses for child clusters | `tofu/3-addons`, `k0rdent/openstack` |
 | 4. Child clusters | Clusters created by k0rdent from the OpenStack templates | not yet in this layout |
 | 5. Services | MSR and the other services on the child clusters | not yet in this layout |
 
-The manifests in `k0rdent/` (credentials, child cluster, services) come from
-the earlier layout of this repository and are reworked when phases 4 and 5
+`k0rdent/openstack` holds the phase 3 Credential. The other manifests in
+`k0rdent/` (credentials, child cluster, services) come from the earlier layout of this repository and are reworked when phases 4 and 5
 move into it. That earlier layout (a single tofu root driven by `xctl.py`)
 stays available as the git tag `wassim-layout`.
 
@@ -29,7 +29,7 @@ stays available as the git tag `wassim-layout`.
   clusters.
 - Tools: [OpenTofu](https://opentofu.org) >= 1.8, [Task](https://taskfile.dev),
   `mkectl` (the version matching the MKE 4 release, see below), `kubectl`,
-  `envsubst` (gettext), `curl`, an SSH client. Optional: the 1Password CLI
+  `envsubst` (gettext), `curl`, `jq`, an SSH client. Optional: the 1Password CLI
   `op`.
 
 ### mkectl
@@ -76,6 +76,7 @@ task cluster:apply    # phase 2: MKE 4 with k0rdent Enterprise
 
 task addons:secret    # phase 3: cloud-config Secret for the CCM and CSI
 task addons:apply
+task addons:k0rdent   #   OpenStack Credential for child clusters
 
 task verify           # nodes, k0rdent, OpenStack templates, add-ons
 task kubectl -- get pods -A
@@ -98,3 +99,22 @@ The security group admits traffic only from the node subnet: node-to-node
 traffic, the jump host and the Octavia load balancer. The nodes get no
 floating IPs. mkectl reaches the nodes over SSH, through
 `TF_VAR_ssh_bastion_address` when set.
+
+From a machine outside the node subnet, the tasks that talk to the cluster
+(`kubectl`, `addons:*`, `verify`) reach the API through the jump host:
+`scripts/api-tunnel.sh` forwards `<api address>:6443` over SSH for the length
+of the command when `TF_VAR_ssh_bastion_address` is set and the API does not
+answer directly. The forward listens on the API address itself, so that
+address must exist locally as a loopback alias, once per boot:
+
+```bash
+sudo ifconfig lo0 alias <api address>/32       # macOS
+sudo ip addr add <api address>/32 dev lo       # Linux
+```
+
+Only the API is forwarded, not the dashboard on 443. `mkectl apply` waits for
+the MKE add-ons by polling `https://<api address>` on 443, so from such a
+machine `task cluster:apply` stops at "Wait for MKE addons to be ready" and
+fails after its timeout. Run it from inside the node subnet (the jump host),
+or run `mkectl apply` yourself with `--skip-addon-wait` and check the add-ons
+with `task verify`.
