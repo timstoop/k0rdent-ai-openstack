@@ -13,6 +13,8 @@ vars:
   IDENTITY: '{{.ROOT_DIR}}/tofu/0-identity'
   INFRA: '{{.ROOT_DIR}}/tofu/1-infra'
   ADDONS: '{{.ROOT_DIR}}/tofu/3-addons'
+  CHILDREN: '{{.ROOT_DIR}}/tofu/4-children'
+  TO_CLUSTER: '{{.ROOT_DIR}}/scripts/api-tunnel.sh {{.ROOT_DIR}}/scripts/with-kubeconfig.sh'
 
 tasks:
   check:
@@ -93,6 +95,31 @@ tasks:
     dir: '{{.ADDONS}}'
     cmds:
       - '{{.OP_RUN}} {{.ROOT_DIR}}/scripts/api-tunnel.sh {{.ROOT_DIR}}/scripts/with-kubeconfig.sh tofu destroy'
+
+  children:plan:
+    desc: 'Phase 4: plan the child clusters (k0rdent ClusterDeployments)'
+    dir: '{{.CHILDREN}}'
+    cmds:
+      - '{{.OP_RUN}} tofu init -upgrade=false'
+      - '{{.OP_RUN}} {{.TO_CLUSTER}} tofu plan -out=tfplan'
+
+  children:apply:
+    desc: 'Phase 4: submit the planned child clusters; k0rdent then creates them (task children:status)'
+    dir: '{{.CHILDREN}}'
+    cmds:
+      - '{{.OP_RUN}} {{.TO_CLUSTER}} tofu apply tfplan'
+
+  children:status:
+    desc: 'Phase 4: progress of the child clusters (ClusterDeployments, machines, servers)'
+    cmds:
+      - '{{.OP_RUN}} {{.TO_CLUSTER}} scripts/children-status.sh'
+
+  children:destroy:
+    desc: 'Phase 4: delete the child clusters and their servers'
+    dir: '{{.CHILDREN}}'
+    prompt: This deletes both child clusters, their servers, networks and load balancers. Continue?
+    cmds:
+      - '{{.OP_RUN}} {{.TO_CLUSTER}} tofu destroy'
 
   verify:
     desc: Show nodes, k0rdent templates and add-on status

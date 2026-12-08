@@ -18,4 +18,7 @@ fi
 
 : "${KUBECONFIG:?set KUBECONFIG, or KUBECONFIG_OP_ITEM and KUBECONFIG_OP_VAULT (docs/secrets.md)}"
 export TF_VAR_kubeconfig="$KUBECONFIG"
+# tofu/4-children: the kubernetes provider reads this from the environment, so
+# the temporary path does not end up in a saved plan.
+export KUBE_CONFIG_PATH="$KUBECONFIG"
 "$@"
