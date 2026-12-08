@@ -117,70 +117,16 @@ kubectl get clustertemplate -n kcm-system     # note the OpenStack template vers
 
 ---
 
-## 4. Install OpenStack Child cluster 
-### 1. OpenStack credentials  → [`01-credentials/`](01-credentials/)
+## 4. OpenStack credentials and child clusters
 
-Three objects in `kcm-system`, all committed with `${OS_*}` placeholders and rendered from the
-repo-root **`env.op`**. The secret holds the real password, so it is piped into `kubectl` and never
-written to disk; check it with a server-side dry run first.
+These steps are now phases of the repository root (see the root `README.md`):
 
-1. Secret `openstack-cloud-config` — `clouds.yaml`, filled from `env.op` (needs `envsubst`)
-2. `Credential` → `identityRef` → the Secret
-3. ConfigMap `openstack-cloud-config-resource-template` — Go template (do **not** envsubst)
+- the OpenStack Credential: `task addons:k0rdent` (phase 3, `k0rdent/openstack/`);
+- the child clusters: `task children:plan`, `task children:apply` and
+  `task children:status` (phase 4, `tofu/4-children`).
 
-```bash
-# from the k0rdent/ directory, in the op run shell (env.op lives one level up, gitignored)
-
-# ONLY the secret has ${OS_*} vars → render in memory, dry-run, then apply:
-envsubst < 01-credentials/openstack-clouds-secret.yaml | kubectl apply --dry-run=server -f -
-envsubst < 01-credentials/openstack-clouds-secret.yaml | kubectl apply -f -
-kubectl get secret openstack-cloud-config -n kcm-system      # verify
-
-# The other two have no ${} vars → apply directly.
-# Never run envsubst on the resource-template: its Go $vars would be erased.
-kubectl apply -f 01-credentials/openstack-credential.yaml
-kubectl apply -f 01-credentials/openstack-resource-template.yaml
-
-# Verify the Credential is ready:
-kubectl -n kcm-system get credential.k0rdent.mirantis.com openstack-cluster-identity-cred
-# READY should be true
-```
-
----
-
-### 2. Provision child clusters  → [`02-child-cluster/`](02-child-cluster/)
-
-```bash
-export CHILD_CLUSTER_NAME="<child-cluster-name>"
-export OPENSTACK_CLUSTER_TEMPLATE="<cluster-template>"             # confirm: kubectl get clustertemplate -n kcm-system
-export CHILD_IMAGE_NAME="<image-name>"                             # matches Phase-1 terraform.tfvars
-export OPENSTACK_EXTERNAL_NETWORK="<external-network>"             # this site: 'public' is restricted (per tfvars)
-export CHILD_CP_FLAVOR="<cp-flavor>"                               # control plane (etcd+API) — smaller flavor is enough
-export CHILD_CP_COUNT="3"                                          # 3 = HA etcd quorum (use 1 for a lean PoC)
-export CHILD_WORKER_FLAVOR="<worker-flavor>"                       # workers run MSR / Keycloak / tooling
-export CHILD_WORKER_COUNT="2"                                      # 2 large workers cover the tooling with headroom 
-
-# in the op run shell (env.op)
-mkdir -p k0rdent/rendered
-kubectl get clustertemplate -n kcm-system     # confirm $OPENSTACK_CLUSTER_TEMPLATE exists
-
-# render to file, inspect, then apply:
-envsubst < k0rdent/02-child-cluster/clusterdeployment.yaml > k0rdent/rendered/clusterdeployment.yaml
-kubectl apply -f k0rdent/rendered/clusterdeployment.yaml
-```
-
-**Watch provisioning & get kubeconfig:**
-```bash
-kubectl -n kcm-system get clusterdeployment.k0rdent.mirantis.com --watch
-clusterctl describe cluster <name> -n kcm-system --show-conditions all
-kubectl -n kcm-system get secret <name>-kubeconfig -o jsonpath='{.data.value}' | base64 -d > kubeconfigs/$CHILD_CLUSTER_NAME
-```
-
-**Get the child cluster**
-```bash
-clusterctl get kubeconfig $CHILD_CLUSTER_NAME -n kcm-system > kubeconfigs/$CHILD_CLUSTER_NAME
-KUBECONFIG=kubeconfigs/$CHILD_CLUSTER_NAME kubectl get nodes
-```
+On MKE 4, k0rdent runs in namespace `k0rdent`, not `kcm-system`. A child's
+admin kubeconfig is the Secret `<name>-kubeconfig` in that namespace.
 
 ---
 

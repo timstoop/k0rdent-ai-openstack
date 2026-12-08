@@ -10,12 +10,12 @@ separate step with its own tofu state, run through a Taskfile.
 | 1. Infrastructure | Nodes (boot volumes, created by Nova from the image), a security group, an Octavia load balancer for the API, join API and ingress | `tofu/1-infra` |
 | 2. Cluster | MKE 4 on those nodes, which includes k0rdent Enterprise | `mkectl apply` (`scripts/cluster-apply.sh`) |
 | 3. Add-ons | OpenStack cloud controller manager (LoadBalancer Services), Cinder CSI (default StorageClass), and the OpenStack Credential k0rdent uses for child clusters | `tofu/3-addons`, `k0rdent/openstack` |
-| 4. Child clusters | Clusters created by k0rdent from the OpenStack templates | not yet in this layout |
+| 4. Child clusters | A hosted-control-plane child (GPU workers) and a standalone child, created by k0rdent from the OpenStack templates | `tofu/4-children` |
 | 5. Services | MSR and the other services on the child clusters | not yet in this layout |
 
 `k0rdent/openstack` holds the phase 3 Credential. The other manifests in
-`k0rdent/` (credentials, child cluster, services) come from the earlier layout of this repository and are reworked when phases 4 and 5
-move into it. That earlier layout (a single tofu root driven by `xctl.py`)
+`k0rdent/` (services) come from the earlier layout of this repository and are
+reworked when phase 5 moves into it. That earlier layout (a single tofu root driven by `xctl.py`)
 stays available as the git tag `wassim-layout`.
 
 ## Requirements
@@ -78,12 +78,38 @@ task addons:secret    # phase 3: cloud-config Secret for the CCM and CSI
 task addons:apply
 task addons:k0rdent   #   OpenStack Credential for child clusters
 
+task children:plan    # phase 4: the child clusters; review the plan
+task children:apply
+task children:status  #   repeat until both are Ready (about 15 to 30 minutes)
+
 task verify           # nodes, k0rdent, OpenStack templates, add-ons
 task kubectl -- get pods -A
 ```
 
 `task --list` shows every task. Tear down in reverse order:
-`task addons:destroy`, then `task infra:destroy`, then `task identity:destroy`.
+`task children:destroy`, `task addons:destroy`, `task infra:destroy`, then
+`task identity:destroy`.
+
+### Child clusters
+
+`tofu/4-children` submits two k0rdent ClusterDeployments to the mothership;
+k0rdent then creates their servers through the OpenStack Credential.
+
+- **Hosted control plane** (`openstack-hosted-cp`, default name `runai`): the
+  control plane runs as pods on the mothership, behind a LoadBalancer Service
+  that the phase 3 CCM turns into an internal Octavia load balancer. The
+  workers join the mothership's network. The template has one worker pool, so
+  all its workers share one flavor (`TF_VAR_hosted_worker_flavor`), for
+  example a GPU flavor.
+- **Standalone** (`openstack-standalone-cp`, default name `msr`): its own
+  control plane servers on a network CAPO creates
+  (`standalone_subnet_cidr`), with a router to `TF_VAR_external_network_name`
+  and the API on an Octavia load balancer with a floating IP on that network.
+
+Both reuse the mothership's Nova keypair and select the image by name
+(`TF_VAR_image_name`). The ClusterTemplate names are variables
+(`hosted_template`, `standalone_template`); the plan fails when one is
+missing or invalid.
 
 ### Access
 

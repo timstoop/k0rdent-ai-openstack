@@ -17,6 +17,10 @@ floating-network-id="${floating_network_id}"
 %{ endif ~}
 use-octavia="true"
 create-monitor="true"
+# LoadBalancer Services (the hosted children's API servers) get only a VIP on
+# subnet-id, no floating IP: their workers are on that subnet, and the CCM
+# would otherwise pick an external network the router may not reach.
+internal-lb="true"
 
 [BlockStorage]
 bs-version="v3"
