@@ -196,6 +196,15 @@ locals {
       global = { ingress = { ingressClass = "nginx" }, subdomainSupport = false }
     }
     global = { customCA = { enabled = true } }
+    # k0s runs containerd on its own socket. With the default
+    # (/run/containerd/containerd.sock) fractiond runs, but its retroactive
+    # enforcement (stopping fraction containers that bypassed NRI) silently
+    # never fires.
+    kai-resource-management = {
+      kai-scheduler = {
+        gpu-fractioning = { fractioningAgent = { criSocketPath = "/run/k0s/containerd.sock" } }
+      }
+    }
   }
 
   runai_platform_services = concat([
@@ -335,6 +344,16 @@ resource "kubernetes_manifest" "runai_platform" {
     kubernetes_manifest.runai_child_secrets_template,
     kubernetes_manifest.knative_serving_template,
   ]
+
+  lifecycle {
+    # The runai-cluster chart's install and upgrade hooks use the bootstrap
+    # token on every upgrade, so a plan with the cluster but without a fresh
+    # token would push an empty one.
+    precondition {
+      condition     = var.runai_cluster_uid == "" || var.runai_bootstrap_token != ""
+      error_message = "runai_cluster_uid is set but runai_bootstrap_token is empty: plan through scripts/runai-register.sh, which fetches a fresh token (see README)."
+    }
+  }
 }
 
 output "runai_url" {

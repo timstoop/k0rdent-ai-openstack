@@ -188,13 +188,13 @@ variable "runai_thanos_size" {
 }
 
 variable "runai_cluster_uid" {
-  description = "uid of the cluster registered on the Run:ai control plane (scripts/runai-register.sh). Empty: the runai-cluster service is left out."
+  description = "uid of the cluster \"runai\" registered on the Run:ai control plane (scripts/runai-register.sh). Empty: the runai-cluster service is left out (and uninstalled if it was there)."
   type        = string
-  default     = ""
+  default     = "0a11e90d-e52e-4f05-b5bf-3cb991771330"
 }
 
 variable "runai_bootstrap_token" {
-  description = "Run:ai cluster bootstrap token (valid 2 h), only for the first runai-cluster install; set by scripts/runai-register.sh, never stored."
+  description = "Run:ai cluster bootstrap token (valid 2 h). The runai-cluster chart's hooks use it on every install and upgrade, so every plan needs a fresh one from scripts/runai-register.sh; never stored."
   type        = string
   default     = ""
   sensitive   = true
