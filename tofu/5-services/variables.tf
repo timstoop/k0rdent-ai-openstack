@@ -46,3 +46,70 @@ variable "upstream_service_templates" {
     }
   }
 }
+
+# --- MSR access (msr-access.tf)
+
+variable "external_network_name" {
+  description = "External network that holds the MSR floating IP; the same network as the msr child's API floating IP."
+  type        = string
+}
+
+variable "dns_zone" {
+  description = "Designate zone for the service names, without the trailing dot."
+  type        = string
+  default     = "k0rdent-poc.medicsh.de"
+}
+
+variable "msr_cluster_name" {
+  description = "Name of the standalone child that runs MSR (its ClusterDeployment label k0rdent.mirantis.com/child)."
+  type        = string
+  default     = "msr"
+}
+
+variable "cert_manager_template" {
+  description = "ServiceTemplate for cert-manager; MKE 4.2.2 ships it."
+  type        = string
+  default     = "cert-manager-1-21-2"
+}
+
+variable "ingress_nginx_template" {
+  description = "ServiceTemplate for ingress-nginx; MKE 4.2.2 ships it."
+  type        = string
+  default     = "ingress-nginx-4-14-5"
+}
+
+variable "msr_retain_storage_class" {
+  description = "StorageClass on the msr child for MSR's registry and database volumes (kept when the PVC goes). The other MSR volumes use the child's default class."
+  type        = string
+  default     = "csi-cinder-sc-retain"
+}
+
+# --- Secrets for the msr child (msr-secrets.tf), from 1Password via .env.op
+
+variable "root_ca_cert" {
+  description = "PEM certificate of the private root CA (1P item k0rdent-poc-root-ca, field tls.crt)."
+  type        = string
+}
+
+variable "root_ca_key" {
+  description = "PEM private key of the private root CA (1P item k0rdent-poc-root-ca, field tls.key)."
+  type        = string
+  sensitive   = true
+}
+
+variable "msr_admin_password" {
+  description = "Password of MSR's local admin user (1P item msr-admin)."
+  type        = string
+  sensitive   = true
+}
+
+variable "msr_secret_key" {
+  description = "MSR secret key for encrypting stored secrets: exactly 16 characters (1P item msr-admin)."
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = length(var.msr_secret_key) == 16
+    error_message = "msr_secret_key must be exactly 16 characters."
+  }
+}
