@@ -142,6 +142,24 @@ Override either map with `TF_VAR_catalog_service_templates` or
 `TF_VAR_upstream_service_templates` (JSON). A ServiceTemplate installs nothing
 by itself: a MultiClusterService that selects child clusters by label does.
 
+MSR on the standalone child (`msr-access.tf`, `msr-secrets.tf`):
+
+- Tofu reserves a floating IP on the external network and creates the
+  Designate A record `msr.<dns_zone>` for it. ingress-nginx's LoadBalancer
+  Service takes that address (`loadBalancerIP`, `keep-floatingip`), so the
+  name exists before the load balancer and survives a rebuilt one. Only ports
+  80 and 443 are open.
+- The MultiClusterService `msr-access` installs, in order: cert-manager and
+  ingress-nginx (MKE's templates), then `msr-child-secrets`, then MSR.
+- `msr-child-secrets` is a resources ServiceTemplate backed by a mothership
+  Secret: the private root CA and a CA ClusterIssuer in `cert-manager`, and
+  MSR's admin password and secret key in `msr`. The values come from
+  1Password (`TF_VAR_root_ca_*`, `TF_VAR_msr_*` in `.env.op`) and never
+  appear in the MultiClusterService.
+- MSR terminates TLS at the ingress with a certificate from that issuer.
+  Clients (docker, helm, browsers, containerd on the nodes) must trust the
+  root CA certificate.
+
 ### Access
 
 The API and the MKE 4 dashboard are on the load balancer
