@@ -92,6 +92,12 @@ resource "kubernetes_manifest" "runai_services" {
             namespace = "kyverno"
             dependsOn = [{ name = "msr-pull", namespace = "kyverno" }]
           },
+          {
+            template  = kubernetes_manifest.runai_nri_template.manifest.metadata.name
+            name      = "containerd-nri"
+            namespace = "kube-system"
+            dependsOn = [{ name = "gpu-operator", namespace = "gpu-operator" }]
+          },
         ]
       }
     }
