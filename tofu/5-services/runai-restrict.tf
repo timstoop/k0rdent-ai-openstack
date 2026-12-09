@@ -1,0 +1,125 @@
+# Restrictions for the inference workloads on the runai child (the PoC's
+# restriction design):
+#   - every image from MSR project runai (models and the vLLM runtime) must
+#     carry a cosign signature from the key in 1Password cosign-runai-models.
+#     Signatures are made without a transparency log, so Kyverno ignores the
+#     tlog and SCT. Kyverno pulls signatures with the msr-pull Secret;
+#   - every Run:ai project namespace (label runai/queue) gets a NetworkPolicy
+#     that blocks all egress except DNS and MSR. Images are pulled by the
+#     kubelet, not by the Pods, so the Pods themselves need no registry access;
+#     the MSR rule is for workloads that fetch artifacts at runtime.
+# Kyverno's background controller gets the right to manage NetworkPolicies
+# through an aggregated ClusterRole.
+
+locals {
+  runai_restrict_manifests = {
+    "rbac.yaml" = yamlencode({
+      apiVersion = "rbac.authorization.k8s.io/v1"
+      kind       = "ClusterRole"
+      metadata = {
+        name   = "kyverno-runai-netpol"
+        labels = { "rbac.kyverno.io/aggregate-to-background-controller" = "true" }
+      }
+      rules = [{
+        apiGroups = ["networking.k8s.io"]
+        resources = ["networkpolicies"]
+        verbs     = ["create", "update", "patch", "delete", "get", "list", "watch"]
+      }]
+    })
+    "policies.yaml" = join("\n---\n", [
+      yamlencode({
+        apiVersion = "policies.kyverno.io/v1"
+        kind       = "ImageValidatingPolicy"
+        metadata   = { name = "msr-runai-signed" }
+        spec = {
+          validationActions = ["Deny"]
+          matchConstraints = {
+            resourceRules = [{
+              apiGroups   = [""]
+              apiVersions = ["v1"]
+              operations  = ["CREATE", "UPDATE"]
+              resources   = ["pods"]
+            }]
+          }
+          matchImageReferences = [{ glob = "${local.msr_fqdn}/runai/*" }]
+          credentials          = { secrets = ["msr-pull"] }
+          attestors = [{
+            name = "cosign"
+            cosign = {
+              key   = { data = var.cosign_public_key }
+              ctlog = { insecureIgnoreTlog = true, insecureIgnoreSCT = true }
+            }
+          }]
+          validations = [{
+            expression = "images.containers.map(image, verifyImageSignatures(image, [attestors.cosign])).all(e, e > 0)"
+            message    = "images from ${local.msr_fqdn}/runai must be signed with the cosign-runai-models key"
+          }]
+        }
+      }),
+      yamlencode({
+        apiVersion = "policies.kyverno.io/v1"
+        kind       = "GeneratingPolicy"
+        metadata   = { name = "runai-project-egress" }
+        spec = {
+          evaluation = {
+            generateExisting = { enabled = true }
+            synchronize      = { enabled = true }
+          }
+          matchConstraints = {
+            resourceRules = [{
+              apiGroups   = [""]
+              apiVersions = ["v1"]
+              operations  = ["CREATE", "UPDATE"]
+              resources   = ["namespaces"]
+            }]
+          }
+          matchConditions = [{
+            name       = "runai-project-namespace"
+            expression = "has(object.metadata.labels) && 'runai/queue' in object.metadata.labels"
+          }]
+          variables = [
+            { name = "nsName", expression = "object.metadata.name" },
+            {
+              name = "netpol"
+              expression = join("", [
+                "[{\"apiVersion\": \"networking.k8s.io/v1\", \"kind\": \"NetworkPolicy\",",
+                " \"metadata\": {\"name\": \"egress-dns-and-msr\", \"namespace\": string(object.metadata.name)},",
+                " \"spec\": {\"podSelector\": {}, \"policyTypes\": [\"Egress\"], \"egress\": [",
+                "{\"ports\": [{\"protocol\": \"UDP\", \"port\": 53}, {\"protocol\": \"TCP\", \"port\": 53}]},",
+                "{\"to\": [{\"ipBlock\": {\"cidr\": \"${openstack_networking_floatingip_v2.msr.address}/32\"}}], \"ports\": [{\"protocol\": \"TCP\", \"port\": 443}]}",
+                "]}}]",
+              ])
+            },
+          ]
+          generate = [{ expression = "generator.Apply(variables.nsName, variables.netpol)" }]
+        }
+      }),
+    ])
+  }
+}
+
+resource "kubernetes_secret_v1" "runai_restrict" {
+  metadata {
+    name      = "runai-restrict"
+    namespace = var.k0rdent_namespace
+  }
+  type = "addons.projectsveltos.io/cluster-profile"
+  data = local.runai_restrict_manifests
+}
+
+resource "kubernetes_manifest" "runai_restrict_template" {
+  manifest = {
+    apiVersion = "k0rdent.mirantis.com/v1beta1"
+    kind       = "ServiceTemplate"
+    metadata = {
+      name      = "runai-restrict"
+      namespace = var.k0rdent_namespace
+    }
+    spec = {
+      resources = {
+        localSourceRef = { kind = "Secret", name = kubernetes_secret_v1.runai_restrict.metadata[0].name }
+        deploymentType = "Remote"
+      }
+    }
+  }
+}

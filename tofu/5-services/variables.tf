@@ -199,3 +199,8 @@ variable "runai_bootstrap_token" {
   default     = ""
   sensitive   = true
 }
+
+variable "cosign_public_key" {
+  description = "Public key (PEM) of the cosign key pair that signs the images in MSR project runai (1P item cosign-runai-models)."
+  type        = string
+}
