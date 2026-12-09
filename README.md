@@ -134,7 +134,8 @@ cert-manager, ingress-nginx and the GPU Operator (`task kubectl -- -n k0rdent
 get servicetemplates`); this phase adds what it lacks or ships too old:
 
 - `catalog_service_templates`, from the k0rdent catalog: Kyverno, the Knative
-  Operator, a newer kube-prometheus-stack, and MSR;
+  Operator, a newer kube-prometheus-stack, MSR, and a newer GPU Operator
+  (Run:ai GPU fractions need 26.7.1 or later);
 - `upstream_service_templates`, from upstream Helm repositories: an NFS server
   and provisioner for ReadWriteMany volumes (Cinder volumes are ReadWriteOnce).
 
@@ -170,7 +171,8 @@ merges the drop-in and restarts containerd once.
 
 The hosted child's other services are in the MultiClusterService
 `runai-services` (`runai-services.tf`): Kyverno with the same CA in its
-values, the GPU Operator with toolkit settings for k0s's containerd, and
+values, the GPU Operator with toolkit settings for k0s's containerd and a
+driver of branch r615 or later (`gpu_driver_version`, for GPU fractions), and
 `runai-msr-pull` (`runai-pull.tf`). For that last one, the `msr-config` Job
 creates the private MSR project `runai` and the pull-only robot
 `robot$runai+pull`, whose secret comes from 1Password

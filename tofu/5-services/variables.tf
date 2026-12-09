@@ -26,6 +26,8 @@ variable "catalog_service_templates" {
     kube-prometheus-stack = "94.4.2"
     # Mirantis Secure Registry (Harbor) for the standalone child.
     msr = "4.13.9"
+    # NVIDIA GPU Operator; Run:ai GPU fractions need 26.7.1 or later (MKE 4.2.2 ships 26.7.0).
+    gpu-operator = "26.7.3"
   }
 }
 
@@ -132,10 +134,10 @@ variable "node_trust_image" {
   default     = "quay.io/curl/curl:8.11.1"
 }
 
-variable "gpu_operator_template" {
-  description = "ServiceTemplate of the NVIDIA GPU Operator for the hosted child (MKE 4 ships it)."
+variable "gpu_driver_version" {
+  description = "NVIDIA driver container version (nvcr.io/nvidia/driver, <version>-ubuntu24.04). Run:ai GPU fractions need branch r615 or later."
   type        = string
-  default     = "gpu-operator-26-7-0"
+  default     = "615.71.10"
 }
 
 variable "msr_runai_robot_secret" {
