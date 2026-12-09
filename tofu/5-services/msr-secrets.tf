@@ -76,7 +76,16 @@ locals {
           className = "nginx"
           hosts     = { core = local.msr_fqdn }
           # Added to the chart's own ssl-redirect and proxy-body-size annotations.
-          annotations = { "cert-manager.io/cluster-issuer" = local.ca_issuer_name }
+          # Model layers are single blobs of 15-60 GB: ingress-nginx must stream
+          # uploads to Harbor instead of buffering the body to its own disk, and
+          # allow long uploads and downloads.
+          annotations = {
+            "cert-manager.io/cluster-issuer"                      = local.ca_issuer_name
+            "nginx.ingress.kubernetes.io/proxy-request-buffering" = "off"
+            "nginx.ingress.kubernetes.io/proxy-buffering"         = "off"
+            "nginx.ingress.kubernetes.io/proxy-read-timeout"      = "3600"
+            "nginx.ingress.kubernetes.io/proxy-send-timeout"      = "3600"
+          }
         }
       }
       existingSecretAdminPassword    = "msr-admin"
