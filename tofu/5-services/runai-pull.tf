@@ -46,58 +46,58 @@ locals {
           verbs     = ["get", "list", "watch", "create", "update", "patch", "delete"]
         }]
       }),
+      # Kyverno 1.20 accepts only the CEL policy types (policies.kyverno.io).
       yamlencode({
-        apiVersion = "kyverno.io/v1"
-        kind       = "ClusterPolicy"
+        apiVersion = "policies.kyverno.io/v1"
+        kind       = "GeneratingPolicy"
         metadata   = { name = "msr-pull-secret-sync" }
         spec = {
-          rules = [{
-            name    = "clone-msr-pull"
-            match   = { any = [{ resources = { kinds = ["Namespace"] } }] }
-            exclude = { any = [{ resources = { names = ["kyverno"] } }] }
-            generate = {
-              generateExisting = true
-              synchronize      = true
-              apiVersion       = "v1"
-              kind             = "Secret"
-              name             = "msr-pull"
-              namespace        = "{{request.object.metadata.name}}"
-              clone            = { namespace = "kyverno", name = "msr-pull" }
-            }
+          evaluation = {
+            generateExisting = { enabled = true }
+            synchronize      = { enabled = true }
+          }
+          matchConstraints = {
+            resourceRules = [{
+              apiGroups   = [""]
+              apiVersions = ["v1"]
+              operations  = ["CREATE", "UPDATE"]
+              resources   = ["namespaces"]
+            }]
+          }
+          matchConditions = [{
+            name       = "not-the-source-namespace"
+            expression = "object.metadata.name != 'kyverno'"
           }]
+          variables = [
+            { name = "nsName", expression = "object.metadata.name" },
+            { name = "source", expression = "resource.Get('v1', 'secrets', 'kyverno', 'msr-pull')" },
+          ]
+          generate = [{ expression = "generator.Apply(variables.nsName, [variables.source])" }]
         }
       }),
       yamlencode({
-        apiVersion = "kyverno.io/v1"
-        kind       = "ClusterPolicy"
+        apiVersion = "policies.kyverno.io/v1"
+        kind       = "MutatingPolicy"
         metadata   = { name = "msr-pull-secret-inject" }
         spec = {
-          rules = [
-            {
-              name  = "containers"
-              match = { any = [{ resources = { kinds = ["Pod"] } }] }
-              mutate = {
-                patchStrategicMerge = {
-                  spec = {
-                    containers       = [{ "<(image)" = "${local.msr_fqdn}/*" }]
-                    imagePullSecrets = [{ name = "msr-pull" }]
-                  }
-                }
-              }
-            },
-            {
-              name  = "init-containers"
-              match = { any = [{ resources = { kinds = ["Pod"] } }] }
-              mutate = {
-                patchStrategicMerge = {
-                  spec = {
-                    initContainers   = [{ "<(image)" = "${local.msr_fqdn}/*" }]
-                    imagePullSecrets = [{ name = "msr-pull" }]
-                  }
-                }
-              }
-            },
-          ]
+          matchConstraints = {
+            resourceRules = [{
+              apiGroups   = [""]
+              apiVersions = ["v1"]
+              operations  = ["CREATE"]
+              resources   = ["pods"]
+            }]
+          }
+          matchConditions = [{
+            name       = "uses-an-msr-image"
+            expression = "object.spec.containers.exists(c, c.image.startsWith('${local.msr_fqdn}/')) || (has(object.spec.initContainers) && object.spec.initContainers.exists(c, c.image.startsWith('${local.msr_fqdn}/')))"
+          }]
+          mutations = [{
+            patchType = "ApplyConfiguration"
+            applyConfiguration = {
+              expression = "Object{spec: Object.spec{imagePullSecrets: [Object.spec.imagePullSecrets{name: 'msr-pull'}]}}"
+            }
+          }]
         }
       }),
     ])
