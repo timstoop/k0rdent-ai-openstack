@@ -14,6 +14,7 @@ vars:
   INFRA: '{{.ROOT_DIR}}/tofu/1-infra'
   ADDONS: '{{.ROOT_DIR}}/tofu/3-addons'
   CHILDREN: '{{.ROOT_DIR}}/tofu/4-children'
+  SERVICES: '{{.ROOT_DIR}}/tofu/5-services'
   TO_CLUSTER: '{{.ROOT_DIR}}/scripts/api-tunnel.sh {{.ROOT_DIR}}/scripts/with-kubeconfig.sh'
 
 tasks:
@@ -118,6 +119,26 @@ tasks:
     desc: 'Phase 4: delete the child clusters and their servers'
     dir: '{{.CHILDREN}}'
     prompt: This deletes both child clusters, their servers, networks and load balancers. Continue?
+    cmds:
+      - '{{.OP_RUN}} {{.TO_CLUSTER}} tofu destroy'
+
+  services:plan:
+    desc: 'Phase 5: plan the k0rdent ServiceTemplates for the child clusters'
+    dir: '{{.SERVICES}}'
+    cmds:
+      - '{{.OP_RUN}} tofu init -upgrade=false'
+      - '{{.OP_RUN}} {{.TO_CLUSTER}} tofu plan -out=tfplan'
+
+  services:apply:
+    desc: 'Phase 5: apply the plan made by services:plan'
+    dir: '{{.SERVICES}}'
+    cmds:
+      - '{{.OP_RUN}} {{.TO_CLUSTER}} tofu apply tfplan'
+
+  services:destroy:
+    desc: 'Phase 5: remove the ServiceTemplates'
+    dir: '{{.SERVICES}}'
+    prompt: This removes the phase 5 ServiceTemplates from the mothership. Continue?
     cmds:
       - '{{.OP_RUN}} {{.TO_CLUSTER}} tofu destroy'
 
