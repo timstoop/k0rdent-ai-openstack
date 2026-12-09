@@ -131,3 +131,9 @@ variable "node_trust_image" {
   type        = string
   default     = "quay.io/curl/curl:8.11.1"
 }
+
+variable "gpu_operator_template" {
+  description = "ServiceTemplate of the NVIDIA GPU Operator for the hosted child (MKE 4 ships it)."
+  type        = string
+  default     = "gpu-operator-26-7-0"
+}

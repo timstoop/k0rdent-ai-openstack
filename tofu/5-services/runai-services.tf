@@ -6,7 +6,39 @@
 # with a public certificate. That fits the PoC, where every signed artifact
 # lives in MSR.
 
+#
+# The GPU Operator (MKE's template) installs the driver as a container and the
+# NVIDIA container toolkit. Toolkit 1.20 always writes a containerd drop-in
+# and then rewrites CONTAINERD_CONFIG as a top-level file that imports it. On
+# k0s that must not touch /etc/k0s/containerd.toml, and the drop-in must be a
+# CRI-section file in /etc/k0s/containerd.d, which k0s merges into its CRI
+# config (next to registry-trust's cri-registry.toml). So:
+#   - CONTAINERD_CONFIG is a scratch file that nothing reads;
+#   - RUNTIME_DROP_IN_CONFIG is the real drop-in, in k0s's directory;
+#   - RUNTIME_CONFIG_SOURCE=file starts from that empty scratch file instead of
+#     `containerd config dump`, which would copy k0s's whole CRI section;
+#   - RUNTIME_RESTART_MODE=none, because k0s restarts containerd itself when
+#     containerd.d changes;
+#   - RUNTIME_ENABLE_CDI turns on enable_cdi in containerd (default off in 1.7).
+# The k0s docs' values (CONTAINERD_CONFIG in containerd.d) predate drop-in mode
+# and would make the two CRI sections replace each other.
+# Source: the ssot agent, from the gpu-operator v26.7.0, toolkit v1.20.0,
+# containerd 1.7 and k0s v1.35.4 source.
+
 locals {
+  gpu_operator_values = {
+    toolkit = {
+      env = [
+        { name = "CONTAINERD_CONFIG", value = "/var/lib/nvidia-ctk-k0s/toplevel.toml" },
+        { name = "RUNTIME_DROP_IN_CONFIG", value = "/etc/k0s/containerd.d/nvidia.toml" },
+        { name = "CONTAINERD_SOCKET", value = "/run/k0s/containerd.sock" },
+        { name = "RUNTIME_CONFIG_SOURCE", value = "file" },
+        { name = "RUNTIME_RESTART_MODE", value = "none" },
+        { name = "RUNTIME_ENABLE_CDI", value = "true" },
+      ]
+    }
+  }
+
   kyverno_values = {
     kyverno = {
       global = {
@@ -34,6 +66,12 @@ resource "kubernetes_manifest" "runai_services" {
             name      = "kyverno"
             namespace = "kyverno"
             values    = yamlencode(local.kyverno_values)
+          },
+          {
+            template  = var.gpu_operator_template
+            name      = "gpu-operator"
+            namespace = "gpu-operator"
+            values    = yamlencode(local.gpu_operator_values)
           },
         ]
       }
