@@ -71,9 +71,10 @@ locals {
                 ]
               }]
               containers = [{
-                name         = "wait"
-                image        = local.runai_nri_image
-                command      = ["sh", "-c", "while true; do test -S /host/var/run/nri/nri.sock && echo nri-socket-present || echo nri-socket-missing; sleep 3600; done"]
+                name  = "wait"
+                image = local.runai_nri_image
+                # /var/run is an absolute symlink to /run, so look under /host/run.
+                command      = ["sh", "-c", "while true; do test -S /host/run/nri/nri.sock && echo nri-socket-present || echo nri-socket-missing; sleep 3600; done"]
                 resources    = { requests = { cpu = "1m", memory = "8Mi" }, limits = { memory = "16Mi" } }
                 volumeMounts = [{ name = "host", mountPath = "/host", readOnly = true }]
               }]
