@@ -7,8 +7,11 @@
 # lives in MSR.
 
 #
-# The GPU Operator (MKE's template) installs the driver as a container and the
-# NVIDIA container toolkit. Toolkit 1.20 always writes a containerd drop-in
+# The GPU Operator (the k0rdent catalog's template, a wrapper chart, so its
+# values sit under "gpu-operator") installs the driver as a container and the
+# NVIDIA container toolkit. Run:ai GPU fractions need GPU Operator 26.7.1 or
+# later, a driver of branch r615 or later (every 26.7.x defaults to 595) and
+# cdi.nriPluginEnabled=false (Run:ai 3.0.28 docs, via the ssot agent). Toolkit 1.20 always writes a containerd drop-in
 # and then rewrites CONTAINERD_CONFIG as a top-level file that imports it. On
 # k0s that must not touch /etc/k0s/containerd.toml, and the drop-in must be a
 # CRI-section file in /etc/k0s/containerd.d, which k0s merges into its CRI
@@ -27,15 +30,19 @@
 
 locals {
   gpu_operator_values = {
-    toolkit = {
-      env = [
-        { name = "CONTAINERD_CONFIG", value = "/var/lib/nvidia-ctk-k0s/toplevel.toml" },
-        { name = "RUNTIME_DROP_IN_CONFIG", value = "/etc/k0s/containerd.d/nvidia.toml" },
-        { name = "CONTAINERD_SOCKET", value = "/run/k0s/containerd.sock" },
-        { name = "RUNTIME_CONFIG_SOURCE", value = "file" },
-        { name = "RUNTIME_RESTART_MODE", value = "none" },
-        { name = "RUNTIME_ENABLE_CDI", value = "true" },
-      ]
+    gpu-operator = {
+      driver = { version = var.gpu_driver_version }
+      cdi    = { nriPluginEnabled = false }
+      toolkit = {
+        env = [
+          { name = "CONTAINERD_CONFIG", value = "/var/lib/nvidia-ctk-k0s/toplevel.toml" },
+          { name = "RUNTIME_DROP_IN_CONFIG", value = "/etc/k0s/containerd.d/nvidia.toml" },
+          { name = "CONTAINERD_SOCKET", value = "/run/k0s/containerd.sock" },
+          { name = "RUNTIME_CONFIG_SOURCE", value = "file" },
+          { name = "RUNTIME_RESTART_MODE", value = "none" },
+          { name = "RUNTIME_ENABLE_CDI", value = "true" },
+        ]
+      }
     }
   }
 
@@ -68,7 +75,7 @@ resource "kubernetes_manifest" "runai_services" {
             values    = yamlencode(local.kyverno_values)
           },
           {
-            template  = var.gpu_operator_template
+            template  = "gpu-operator-${replace(var.catalog_service_templates["gpu-operator"], ".", "-")}"
             name      = "gpu-operator"
             namespace = "gpu-operator"
             values    = yamlencode(local.gpu_operator_values)
