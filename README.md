@@ -162,6 +162,13 @@ MSR on the standalone child (`msr-access.tf`, `msr-secrets.tf`):
   Clients (docker, helm, browsers, containerd on the nodes) must trust the
   root CA certificate.
 
+The nodes of the hosted child trust that CA through `runai-trust.tf`: the
+MultiClusterService `runai-registry-trust` runs a DaemonSet that writes the CA
+and a `hosts.toml` for MSR into `/etc/k0s/containerd.d/certs.d`, and then a
+drop-in that sets containerd's registry `config_path` to that directory. k0s
+merges the drop-in and restarts containerd once. Kyverno, once it runs on that
+child, needs the same CA in its values.
+
 ### Access
 
 The API and the MKE 4 dashboard are on the load balancer

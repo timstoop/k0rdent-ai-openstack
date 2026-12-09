@@ -119,3 +119,15 @@ variable "msr_config_image" {
   type        = string
   default     = "quay.io/curl/curl:8.11.1"
 }
+
+variable "hosted_cluster_name" {
+  description = "Name of the hosted-control-plane child cluster (tofu/4-children), which gets the registry trust."
+  type        = string
+  default     = "runai"
+}
+
+variable "node_trust_image" {
+  description = "Image with a POSIX shell (cmp, cp, mv) for the DaemonSet that writes the containerd trust files."
+  type        = string
+  default     = "quay.io/curl/curl:8.11.1"
+}
