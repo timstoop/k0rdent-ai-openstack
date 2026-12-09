@@ -46,6 +46,17 @@ variable "upstream_service_templates" {
       chart      = "nfs-server-provisioner"
       version    = "1.8.0"
     }
+    # Run:ai open-source 3.0.28: control plane and cluster (public NGC repo, no API key).
+    runai-control-plane = {
+      repository = "https://helm.ngc.nvidia.com/nvidia/runai-oss"
+      chart      = "control-plane"
+      version    = "3.0.28"
+    }
+    runai-cluster = {
+      repository = "https://helm.ngc.nvidia.com/nvidia/runai-oss"
+      chart      = "runai-cluster"
+      version    = "3.0.28"
+    }
   }
 }
 
@@ -149,4 +160,42 @@ variable "msr_runai_robot_secret" {
     condition     = can(regex("[A-Z]", var.msr_runai_robot_secret)) && can(regex("[a-z]", var.msr_runai_robot_secret)) && can(regex("[0-9]", var.msr_runai_robot_secret)) && length(var.msr_runai_robot_secret) >= 8
     error_message = "msr_runai_robot_secret needs upper case, lower case and a digit, and at least 8 characters."
   }
+}
+
+# --- Run:ai on the hosted child (runai-platform.tf)
+
+variable "runai_admin_user" {
+  description = "Run:ai admin login (an e-mail address), the username of the 1P item runai-admin."
+  type        = string
+  default     = "admin@k0rdent-poc.medicsh.de"
+}
+
+variable "runai_admin_password" {
+  description = "Run:ai admin password (1P item runai-admin): at least 8 characters with upper case, lower case, a digit and a special character (the chart's rule)."
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = can(regex("[A-Z]", var.runai_admin_password)) && can(regex("[a-z]", var.runai_admin_password)) && can(regex("[0-9]", var.runai_admin_password)) && can(regex("[^A-Za-z0-9]", var.runai_admin_password)) && length(var.runai_admin_password) >= 8
+    error_message = "runai_admin_password needs upper case, lower case, a digit and a special character, and at least 8 characters."
+  }
+}
+
+variable "runai_thanos_size" {
+  description = "Volume size of the control plane's Thanos receiver (chart default 100Gi)."
+  type        = string
+  default     = "50Gi"
+}
+
+variable "runai_cluster_uid" {
+  description = "uid of the cluster registered on the Run:ai control plane (scripts/runai-register.sh). Empty: the runai-cluster service is left out."
+  type        = string
+  default     = ""
+}
+
+variable "runai_bootstrap_token" {
+  description = "Run:ai cluster bootstrap token (valid 2 h), only for the first runai-cluster install; set by scripts/runai-register.sh, never stored."
+  type        = string
+  default     = ""
+  sensitive   = true
 }
