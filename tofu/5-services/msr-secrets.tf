@@ -53,6 +53,12 @@ locals {
         metadata   = { name = "msr-secret-key", namespace = "msr" }
         data       = { secretKey = base64encode(var.msr_secret_key) }
       }),
+      yamlencode({
+        apiVersion = "v1"
+        kind       = "Secret"
+        metadata   = { name = "msr-runai-robot", namespace = "msr" }
+        data       = { secret = base64encode(var.msr_runai_robot_secret) }
+      }),
     ])
   }
 
