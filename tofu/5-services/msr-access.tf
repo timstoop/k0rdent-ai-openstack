@@ -36,9 +36,16 @@ locals {
       service = {
         type           = "LoadBalancer"
         loadBalancerIP = openstack_networking_floatingip_v2.msr.address
+        # Local plus a health monitor: Octavia sends traffic only to the node
+        # that runs ingress-nginx. Without them every node is a member, and a
+        # connection that lands on one that does not answer waits for
+        # Octavia's 5 s member-connect timeout first. Local also keeps the
+        # client's source address.
+        externalTrafficPolicy = "Local"
         annotations = {
-          "loadbalancer.openstack.org/floating-network-id" = data.openstack_networking_network_v2.external.id
-          "loadbalancer.openstack.org/keep-floatingip"     = "true"
+          "loadbalancer.openstack.org/floating-network-id"   = data.openstack_networking_network_v2.external.id
+          "loadbalancer.openstack.org/keep-floatingip"       = "true"
+          "loadbalancer.openstack.org/enable-health-monitor" = "true"
         }
       }
     }
