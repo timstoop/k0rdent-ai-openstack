@@ -46,7 +46,10 @@ locals {
       "$api/robots")
     echo "robot pull: $code"
     case "$code" in 201|409) ;; *) cat /work/robot.json; exit 1 ;; esac
-    id=$(c "$api/robots?q=name%3Drobot%24runai%2Bpull" | grep -o '"id":[0-9]*' | head -1 | cut -d: -f2)
+    # Project robots are listed only per project; split the list per robot.
+    pid=$(c "$api/projects/runai" | grep -o '"project_id":[0-9]*' | head -1 | cut -d: -f2)
+    id=$(c "$api/robots?q=Level%3Dproject%2CProjectID%3D$pid&page_size=100" | sed 's/},{"creation_time"/}\n{"creation_time"/g' |
+      grep '"name":"robot\$runai+pull"' | grep -o '"id":[0-9]*' | head -1 | cut -d: -f2)
     [ -n "$id" ] || { echo "robot id not found"; exit 1; }
     printf '{"secret":"%s"}' "$ROBOT_SECRET" > /work/secret.json
     code=$(c -o /dev/null -w '%%{http_code}' -X PATCH --data @/work/secret.json "$api/robots/$id")
@@ -80,7 +83,9 @@ locals {
     "runai-robot.yaml" = yamlencode({
       apiVersion = "batch/v1"
       kind       = "Job"
-      metadata   = { name = "msr-runai-robot", namespace = "msr" }
+      # Jobs are immutable: a changed script gets a new name, and Sveltos
+      # removes the old Job.
+      metadata = { name = "msr-runai-robot-${substr(sha1(local.msr_robot_script), 0, 6)}", namespace = "msr" }
       spec = merge(local.msr_config_job, {
         template = {
           spec = {
