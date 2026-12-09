@@ -11,7 +11,7 @@ separate step with its own tofu state, run through a Taskfile.
 | 2. Cluster | MKE 4 on those nodes, which includes k0rdent Enterprise | `mkectl apply` (`scripts/cluster-apply.sh`) |
 | 3. Add-ons | OpenStack cloud controller manager (LoadBalancer Services), Cinder CSI (default StorageClass), and the OpenStack Credential k0rdent uses for child clusters | `tofu/3-addons`, `k0rdent/openstack` |
 | 4. Child clusters | A hosted-control-plane child (GPU workers) and a standalone child, created by k0rdent from the OpenStack templates | `tofu/4-children` |
-| 5. Services | MSR and the other services on the child clusters | not yet in this layout |
+| 5. Services | k0rdent ServiceTemplates for MSR and the other services on the child clusters | `tofu/5-services` |
 
 `k0rdent/openstack` holds the phase 3 Credential. The other manifests in
 `k0rdent/` (services) come from the earlier layout of this repository and are
@@ -82,12 +82,15 @@ task children:plan    # phase 4: the child clusters; review the plan
 task children:apply
 task children:status  #   repeat until both are Ready (about 15 to 30 minutes)
 
+task services:plan    # phase 5: ServiceTemplates; review the plan
+task services:apply
+
 task verify           # nodes, k0rdent, OpenStack templates, add-ons
 task kubectl -- get pods -A
 ```
 
 `task --list` shows every task. Tear down in reverse order:
-`task children:destroy`, `task addons:destroy`, `task infra:destroy`, then
+`task services:destroy`, `task children:destroy`, `task addons:destroy`, `task infra:destroy`, then
 `task identity:destroy`.
 
 ### Child clusters
@@ -120,6 +123,24 @@ Both reuse the mothership's Nova keypair and select the image by name
 (`TF_VAR_image_name`). The ClusterTemplate names are variables
 (`hosted_template`, `standalone_template`); the plan fails when one is
 missing or invalid.
+
+### Services
+
+`tofu/5-services` creates k0rdent ServiceTemplates on the mothership with the
+k0rdent catalog's generic template chart (`kgst`). Before it creates a
+template, kgst renders the referenced chart in a job on the mothership, so a
+wrong chart name or version fails the apply. MKE 4 already ships
+cert-manager, ingress-nginx and the GPU Operator (`task kubectl -- -n k0rdent
+get servicetemplates`); this phase adds what it lacks or ships too old:
+
+- `catalog_service_templates`, from the k0rdent catalog: Kyverno, the Knative
+  Operator, a newer kube-prometheus-stack, and MSR;
+- `upstream_service_templates`, from upstream Helm repositories: an NFS server
+  and provisioner for ReadWriteMany volumes (Cinder volumes are ReadWriteOnce).
+
+Override either map with `TF_VAR_catalog_service_templates` or
+`TF_VAR_upstream_service_templates` (JSON). A ServiceTemplate installs nothing
+by itself: a MultiClusterService that selects child clusters by label does.
 
 ### Access
 
