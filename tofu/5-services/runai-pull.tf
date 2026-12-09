@@ -91,11 +91,15 @@ locals {
           matchConditions = [{
             name       = "uses-an-msr-image"
             expression = "object.spec.containers.exists(c, c.image.startsWith('${local.msr_fqdn}/')) || (has(object.spec.initContainers) && object.spec.initContainers.exists(c, c.image.startsWith('${local.msr_fqdn}/')))"
+            }, {
+            name       = "no-msr-pull-yet"
+            expression = "!has(object.spec.imagePullSecrets) || !object.spec.imagePullSecrets.exists(s, s.name == 'msr-pull')"
           }]
+          # imagePullSecrets is an atomic list, which an ApplyConfiguration cannot merge into: append with a JSONPatch.
           mutations = [{
-            patchType = "ApplyConfiguration"
-            applyConfiguration = {
-              expression = "Object{spec: Object.spec{imagePullSecrets: [Object.spec.imagePullSecrets{name: 'msr-pull'}]}}"
+            patchType = "JSONPatch"
+            jsonPatch = {
+              expression = "has(object.spec.imagePullSecrets) ? [JSONPatch{op: 'add', path: '/spec/imagePullSecrets/-', value: Object.spec.imagePullSecrets{name: 'msr-pull'}}] : [JSONPatch{op: 'add', path: '/spec/imagePullSecrets', value: [Object.spec.imagePullSecrets{name: 'msr-pull'}]}]"
             }
           }]
         }
