@@ -40,6 +40,14 @@ locals {
   runai_fqdn             = "runai.${var.dns_zone}"
   runai_inference_domain = "runai-inference.${var.dns_zone}"
 
+  # The OpenStack CCM of every child runs with the default cluster name
+  # "kubernetes" (the hosted-cp template has no option to change it), and it
+  # names Octavia load balancers kube_service_<cluster name>_<namespace>_<service>.
+  # A LoadBalancer Service in the same namespace and with the same name as on
+  # another child therefore takes over that child's load balancer. MSR's
+  # ingress-nginx lives in ingress-nginx, so Run:ai's gets its own namespace.
+  runai_ingress_namespace = "runai-ingress-nginx"
+
   runai_ingress_nginx_values = {
     controller = {
       service = {
@@ -198,7 +206,7 @@ locals {
     {
       template  = var.ingress_nginx_template
       name      = "ingress-nginx"
-      namespace = "ingress-nginx"
+      namespace = local.runai_ingress_namespace
       values    = yamlencode(local.runai_ingress_nginx_values)
     },
     {
@@ -233,7 +241,7 @@ locals {
       namespace = "runai-backend"
       values    = yamlencode(local.runai_control_plane_values)
       dependsOn = [
-        { name = "ingress-nginx", namespace = "ingress-nginx" },
+        { name = "ingress-nginx", namespace = local.runai_ingress_namespace },
         { name = "runai-child-secrets", namespace = "runai-backend" },
       ]
     },
