@@ -113,3 +113,9 @@ variable "msr_secret_key" {
     error_message = "msr_secret_key must be exactly 16 characters."
   }
 }
+
+variable "msr_config_image" {
+  description = "Image with sh and curl for the Job that applies Harbor settings on the msr child."
+  type        = string
+  default     = "quay.io/curl/curl:8.11.1"
+}

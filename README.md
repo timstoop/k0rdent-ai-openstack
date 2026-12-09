@@ -150,7 +150,9 @@ MSR on the standalone child (`msr-access.tf`, `msr-secrets.tf`):
   name exists before the load balancer and survives a rebuilt one. Only ports
   80 and 443 are open.
 - The MultiClusterService `msr-access` installs, in order: cert-manager and
-  ingress-nginx (MKE's templates), then `msr-child-secrets`, then MSR.
+  ingress-nginx (MKE's templates), then `msr-child-secrets`, then MSR, then
+  `msr-config`: a Job that sets Harbor's default project `library` private,
+  so nothing in MSR is readable without a login.
 - `msr-child-secrets` is a resources ServiceTemplate backed by a mothership
   Secret: the private root CA and a CA ClusterIssuer in `cert-manager`, and
   MSR's admin password and secret key in `msr`. The values come from
