@@ -196,8 +196,15 @@ task services:plan && task services:apply
 ```
 
 The script prints the cluster uid and a bootstrap token (valid two hours) as
-`TF_VAR_runai_cluster_uid` and `TF_VAR_runai_bootstrap_token`; the
-`runai-cluster` service joins the MultiClusterService once the uid is set.
+`TF_VAR_runai_cluster_uid` and `TF_VAR_runai_bootstrap_token`. The uid of the
+registered cluster is also the default of `runai_cluster_uid`. The
+`runai-cluster` chart's hooks use the token on every upgrade, so every
+`services:plan` needs a fresh one: run the `eval` line above before each plan
+(the script reuses the registered cluster). A plan without a token stops on a
+precondition.
+
+On the GPU nodes, the `containerd-nri` service switches on containerd's NRI,
+which Run:ai's GPU fractions need (containerd 1.7 in k0s has it off).
 
 ### Access
 
