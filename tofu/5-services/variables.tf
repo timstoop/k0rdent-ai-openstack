@@ -137,3 +137,14 @@ variable "gpu_operator_template" {
   type        = string
   default     = "gpu-operator-26-7-0"
 }
+
+variable "msr_runai_robot_secret" {
+  description = "Secret of the MSR robot robot$runai+pull (1P item msr-robot-runai): 8 to 128 characters with upper case, lower case and a digit."
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = can(regex("[A-Z]", var.msr_runai_robot_secret)) && can(regex("[a-z]", var.msr_runai_robot_secret)) && can(regex("[0-9]", var.msr_runai_robot_secret)) && length(var.msr_runai_robot_secret) >= 8
+    error_message = "msr_runai_robot_secret needs upper case, lower case and a digit, and at least 8 characters."
+  }
+}

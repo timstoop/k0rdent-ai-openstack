@@ -73,6 +73,12 @@ resource "kubernetes_manifest" "runai_services" {
             namespace = "gpu-operator"
             values    = yamlencode(local.gpu_operator_values)
           },
+          {
+            template  = kubernetes_manifest.runai_pull_template.manifest.metadata.name
+            name      = "msr-pull"
+            namespace = "kyverno"
+            dependsOn = [{ name = "kyverno", namespace = "kyverno" }]
+          },
         ]
       }
     }

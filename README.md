@@ -166,8 +166,17 @@ The nodes of the hosted child trust that CA through `runai-trust.tf`: the
 MultiClusterService `runai-registry-trust` runs a DaemonSet that writes the CA
 and a `hosts.toml` for MSR into `/etc/k0s/containerd.d/certs.d`, and then a
 drop-in that sets containerd's registry `config_path` to that directory. k0s
-merges the drop-in and restarts containerd once. Kyverno, once it runs on that
-child, needs the same CA in its values.
+merges the drop-in and restarts containerd once.
+
+The hosted child's other services are in the MultiClusterService
+`runai-services` (`runai-services.tf`): Kyverno with the same CA in its
+values, the GPU Operator with toolkit settings for k0s's containerd, and
+`runai-msr-pull` (`runai-pull.tf`). For that last one, the `msr-config` Job
+creates the private MSR project `runai` and the pull-only robot
+`robot$runai+pull`, whose secret comes from 1Password
+(`TF_VAR_msr_runai_robot_secret`). On the hosted child, Kyverno copies the
+pull Secret `msr-pull` into every namespace and adds it to every Pod that uses
+an image from MSR.
 
 ### Access
 
