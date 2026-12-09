@@ -180,6 +180,25 @@ creates the private MSR project `runai` and the pull-only robot
 pull Secret `msr-pull` into every namespace and adds it to every Pod that uses
 an image from MSR.
 
+Run:ai (open-source 3.0.28, control plane and cluster on the hosted child) is
+the MultiClusterService `runai-platform` (`runai-platform.tf`): cert-manager
+with the private CA, ingress-nginx on its own floating IP, kube-prometheus-stack,
+the Knative Operator with a KnativeServing behind ingress-nginx, then the
+`control-plane` chart. The UI and API are at `tofu -chdir=tofu/5-services output
+runai_url`, inference endpoints under `*.runai-inference.<zone>`. The admin is
+`runai_admin_user` with the password from 1Password
+(`TF_VAR_runai_admin_password`). The cluster part needs a registration on the
+control plane first; once the control plane answers:
+
+```bash
+eval "$(op run --no-masking --env-file=.env.op -- scripts/runai-register.sh)"
+task services:plan && task services:apply
+```
+
+The script prints the cluster uid and a bootstrap token (valid two hours) as
+`TF_VAR_runai_cluster_uid` and `TF_VAR_runai_bootstrap_token`; the
+`runai-cluster` service joins the MultiClusterService once the uid is set.
+
 ### Access
 
 The API and the MKE 4 dashboard are on the load balancer
