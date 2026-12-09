@@ -51,7 +51,8 @@ locals {
             }
           }]
           validations = [{
-            expression = "images.containers.map(image, verifyImageSignatures(image, [attestors.cosign])).all(e, e > 0)"
+            # Every container kind: the model images run as initContainers.
+            expression = "['containers', 'initContainers', 'ephemeralContainers'].all(k, !(k in images) || images[k].map(image, verifyImageSignatures(image, [attestors.cosign])).all(e, e > 0))"
             message    = "images from ${local.msr_fqdn}/runai must be signed with the cosign-runai-models key"
           }]
         }
