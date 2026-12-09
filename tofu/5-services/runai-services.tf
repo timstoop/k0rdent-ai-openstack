@@ -86,6 +86,12 @@ resource "kubernetes_manifest" "runai_services" {
             namespace = "kyverno"
             dependsOn = [{ name = "kyverno", namespace = "kyverno" }]
           },
+          {
+            template  = kubernetes_manifest.runai_restrict_template.manifest.metadata.name
+            name      = "runai-restrict"
+            namespace = "kyverno"
+            dependsOn = [{ name = "msr-pull", namespace = "kyverno" }]
+          },
         ]
       }
     }
