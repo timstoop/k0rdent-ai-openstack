@@ -41,8 +41,10 @@ locals {
   runai_inference_domain = "runai-inference.${var.dns_zone}"
 
   # The OpenStack CCM of every child runs with the default cluster name
-  # "kubernetes" (the hosted-cp template has no option to change it), and it
-  # names Octavia load balancers kube_service_<cluster name>_<namespace>_<service>.
+  # "kubernetes": the hosted-cp template has no option to change it, and the
+  # standalone-cp option ccmEnableUniqueClusterName defaults to false (and only
+  # helps when set before the first load balancer exists). The CCM names
+  # Octavia load balancers kube_service_<cluster name>_<namespace>_<service>.
   # A LoadBalancer Service in the same namespace and with the same name as on
   # another child therefore takes over that child's load balancer. MSR's
   # ingress-nginx lives in ingress-nginx, so Run:ai's gets its own namespace.

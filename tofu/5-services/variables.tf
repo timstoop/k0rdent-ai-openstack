@@ -171,13 +171,13 @@ variable "runai_admin_user" {
 }
 
 variable "runai_admin_password" {
-  description = "Run:ai admin password (1P item runai-admin): at least 8 characters with upper case, lower case, a digit and a special character (the chart's rule)."
+  description = "Run:ai admin password (1P item runai-admin): at least 8 characters with upper case, lower case, a digit and one of !@#$%^&* (tenants-manager rejects other symbols such as . - _ as the special character)."
   type        = string
   sensitive   = true
 
   validation {
-    condition     = can(regex("[A-Z]", var.runai_admin_password)) && can(regex("[a-z]", var.runai_admin_password)) && can(regex("[0-9]", var.runai_admin_password)) && can(regex("[^A-Za-z0-9]", var.runai_admin_password)) && length(var.runai_admin_password) >= 8
-    error_message = "runai_admin_password needs upper case, lower case, a digit and a special character, and at least 8 characters."
+    condition     = can(regex("[A-Z]", var.runai_admin_password)) && can(regex("[a-z]", var.runai_admin_password)) && can(regex("[0-9]", var.runai_admin_password)) && can(regex("[!@#$%^&*]", var.runai_admin_password)) && length(var.runai_admin_password) >= 8
+    error_message = "runai_admin_password needs upper case, lower case, a digit, one of !@#$%^&* and at least 8 characters."
   }
 }
 
