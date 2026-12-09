@@ -87,10 +87,16 @@ resource "kubernetes_manifest" "msr_access" {
               { name = "msr-child-secrets", namespace = "msr" },
             ]
           },
+          {
+            template  = kubernetes_manifest.msr_config_template.manifest.metadata.name
+            name      = "msr-config"
+            namespace = "msr"
+            dependsOn = [{ name = "msr", namespace = "msr" }]
+          },
         ]
       }
     }
   }
 
-  depends_on = [helm_release.catalog_template, kubernetes_manifest.msr_child_secrets_template]
+  depends_on = [helm_release.catalog_template, kubernetes_manifest.msr_child_secrets_template, kubernetes_manifest.msr_config_template]
 }
