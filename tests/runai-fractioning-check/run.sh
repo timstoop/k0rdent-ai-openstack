@@ -60,5 +60,13 @@ setup; echo apierror > "$S/rel"
 run "API error on the release: fail" 1 "cannot read the runai-cluster Helm release" --since 2026-12-10T14:00:00Z
 setup; echo apierror > "$S/cond"
 run "API error on the node: fail" 1 "cannot read node gpu-node-1"
+no_socks() { [ ! -e "$S/ssh" ] && [ -e "$S/probes" ]; }
+socks_opened() { grep -q -- '-D 127.0.0.1:' "$S/ssh"; }
+setup
+TF_VAR_ssh_bastion_address=192.0.2.1 TF_VAR_ssh_bastion_user=u run "jump host set, API answers with its CA: direct" 0 "GPU fractioning ready"
+expect "no SOCKS forward when the API is reachable" no_socks
+setup; echo no > "$S/direct"
+TF_VAR_ssh_bastion_address=192.0.2.1 TF_VAR_ssh_bastion_user=u run "jump host set, direct probe fails: via SOCKS" 0 "GPU fractioning ready"
+expect "SOCKS forward opened through the jump host" socks_opened
 echo "passed $pass, failed $failn"
 [ "$failn" = 0 ]

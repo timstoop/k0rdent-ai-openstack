@@ -46,12 +46,13 @@ cluster=$(field cluster_name)
 # Child kubeconfig, kept in memory only.
 kc=$(kubectl -n "$(field namespace)" get secret "$cluster-kubeconfig" -o jsonpath='{.data.value}' | base64 -d)
 [[ -n $kc ]] || fail "no kubeconfig secret $cluster-kubeconfig on the mothership"
-server=$(sed -n 's/^ *server: *//p' <<<"$kc" | head -1)
 
-# Through the jump host (SOCKS) when the child API does not answer directly.
+# Through the jump host (SOCKS) when the child API does not answer directly. The probe is kubectl itself, which
+# checks the cluster CA: a VPN or TLS-inspecting middlebox can answer on any address, so "something answered"
+# is not enough.
 proxy=""
 if [[ -n ${TF_VAR_ssh_bastion_address:-} ]] &&
-    [[ $(curl -sk -m 5 -o /dev/null -w '%{http_code}' "$server/readyz" || true) == 000 ]]; then
+    ! kubectl --kubeconfig <(printf '%s\n' "$kc") --request-timeout=5s get --raw /readyz >/dev/null 2>&1; then
     # shellcheck source=scripts/ssh-agent.sh
     source "$root/scripts/ssh-agent.sh"
     jump="${TF_VAR_ssh_bastion_user:?set TF_VAR_ssh_bastion_user}@$TF_VAR_ssh_bastion_address"
@@ -59,7 +60,9 @@ if [[ -n ${TF_VAR_ssh_bastion_address:-} ]] &&
     port=$((20000 + RANDOM % 10000))
     ssh -f -N -M -S "$ctl" -o ExitOnForwardFailure=yes -o IdentityAgent="$SSH_AUTH_SOCK" \
         -D "127.0.0.1:$port" "$jump" || fail "cannot open a SOCKS forward through $jump"
-    trap 'ssh -S "$ctl" -O exit "$jump" 2>/dev/null || true' EXIT
+    # One trap for both: this replaces ssh-agent.sh's trap, which stops the private agent it may have started.
+    trap 'ssh -S "$ctl" -O exit "$jump" 2>/dev/null || true
+          if [[ -n ${SSH_DEPLOY_KEY:-} ]]; then ssh-agent -k >/dev/null 2>&1 || true; fi' EXIT
     proxy="socks5://127.0.0.1:$port"
 fi
 CK() { HTTPS_PROXY=$proxy kubectl --kubeconfig <(printf '%s\n' "$kc") --request-timeout=30s "$@"; }

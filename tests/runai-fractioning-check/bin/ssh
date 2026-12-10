@@ -1,0 +1,6 @@
+#!/bin/bash
+# stub ssh: record the SOCKS forward request (-D) and pretend it opened; -O exit just succeeds.
+case " $* " in
+  *" -D "*) echo "$*" >> "$S/ssh" ;;
+esac
+exit 0

@@ -4,6 +4,8 @@ a=" $* "
 case "$a" in
   *" get secret runai-kubeconfig "*)
     printf 'apiVersion: v1\nclusters:\n- cluster:\n    server: https://10.0.0.1:6443\n' | base64 ;;
+  *" get --raw /readyz "*)
+    echo readyz >> "$S/probes"; [ "$(cat "$S/direct" 2>/dev/null)" = no ] && exit 1; echo ok ;;
   *" get secrets -l owner=helm,name=runai-cluster "*)
     [ "$(cat "$S/rel")" = apierror ] && { echo "error: Unauthorized" >&2; exit 1; }
     read -r rev st cr < "$S/rel"
