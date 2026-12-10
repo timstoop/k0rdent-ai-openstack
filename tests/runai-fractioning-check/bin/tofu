@@ -1,6 +1,7 @@
 #!/bin/bash
 # stub: tofu -chdir=... output -json runai_fractioning
 if [ "$(cat "$S/tofu")" = null ]; then echo null; exit 0; fi
+if [ "$(cat "$S/tofu")" = nooutput ]; then exit 1; fi   # output not in state yet: tofu fails, nothing on stderr
 cat <<'EOF'
 {"chart":"runai-cluster","cluster_name":"runai","namespace":"k0rdent","repository":"https://helm.ngc.nvidia.com/nvidia/runai-oss","values":"\"kai-resource-management\":\n  \"kai-scheduler\":\n    \"gpu-fractioning\":\n      \"fractioningAgent\":\n        \"criSocketPath\": \"/run/k0s/containerd.sock\"\n","version":"3.0.28"}
 EOF

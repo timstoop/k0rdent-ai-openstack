@@ -34,7 +34,8 @@ template=charts/kai-resource-management/charts/kai-scheduler/charts/gpu-fraction
 fail() { echo "ERROR: $*" >&2; exit 1; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
-cfg=$(tofu -chdir="$root/tofu/5-services" output -json runai_fractioning)
+cfg=$(tofu -chdir="$root/tofu/5-services" output -json runai_fractioning 2>&1) ||
+    fail "no tofu output runai_fractioning in tofu/5-services (it appears with the first apply that has it): ${cfg:0:300}"
 if [[ $cfg == null ]]; then
     echo "runai-cluster is not registered (runai_cluster_uid empty): nothing to check"
     exit 0

@@ -29,6 +29,8 @@ setup() { rm -rf "$S"; mkdir -p "$S"; echo registered > "$S/tofu"; echo present 
 
 setup; echo null > "$S/tofu"
 run "not registered: skip" 0 "not registered"
+setup; echo nooutput > "$S/tofu"
+run "output not in state yet: fail with a message" 1 "no tofu output runai_fractioning"
 setup
 run "config present, condition True" 0 "GPU fractioning ready on 1 node"
 setup; echo absent > "$S/cr"; echo missing > "$S/cond"; echo 2 > "$S/cond_after_create"
