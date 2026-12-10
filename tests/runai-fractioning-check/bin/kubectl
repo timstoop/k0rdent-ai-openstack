@@ -1,0 +1,37 @@
+#!/bin/bash
+# stub kubectl: mothership secret, child helm release secrets, nodes, GpuFractioningConfig, create.
+a=" $* "
+case "$a" in
+  *" get secret runai-kubeconfig "*)
+    printf 'apiVersion: v1\nclusters:\n- cluster:\n    server: https://10.0.0.1:6443\n' | base64 ;;
+  *" get secrets -l owner=helm,name=runai-cluster "*)
+    [ "$(cat "$S/rel")" = apierror ] && { echo "error: Unauthorized" >&2; exit 1; }
+    read -r rev st cr < "$S/rel"
+    [ -f "$S/rel_next" ] && mv "$S/rel_next" "$S/rel"
+    printf '{"items":[{"metadata":{"labels":{"version":"3","status":"superseded"},"creationTimestamp":"2026-12-09T17:27:19Z"}},{"metadata":{"labels":{"version":"%s","status":"%s"},"creationTimestamp":"%s"}}]}\n' "$rev" "$st" "$cr" ;;
+  *" get nodes -l nvidia.com/gpu.present=true "*)
+    case $(cat "$S/nodes" 2>/dev/null) in
+      nogpu) ;;
+      apierror) echo "error: dial tcp: i/o timeout" >&2; exit 1 ;;
+      *) echo gpu-node-1 ;;
+    esac ;;
+  *" get gpufractioningconfigs.gpu-fractioning.kai.scheduler default "*)
+    case $(cat "$S/cr") in
+      present) echo '{"metadata":{"name":"default"}}' ;;
+      deleting) echo '{"metadata":{"name":"default","deletionTimestamp":"x"}}' ;;
+      apierror) echo "error: the server is currently unable to handle the request" >&2; exit 1 ;;
+      absent) ;;
+    esac ;;
+  *" create -f - "*)
+    cat > "$S/created"; echo present > "$S/cr"
+    echo "gpufractioningconfig.gpu-fractioning.kai.scheduler/default created" ;;
+  *" get node gpu-node-1 "*)
+    c=$(cat "$S/cond")
+    [ "$c" = apierror ] && { echo "error: etcdserver: request timed out" >&2; exit 1; }
+    if [ -f "$S/created" ] && [ -f "$S/cond_after_create" ]; then
+      n=$(cat "$S/cond_after_create"); n=$((n - 1)); echo "$n" > "$S/cond_after_create"; [ "$n" -le 0 ] && c=True
+    fi
+    if [ "$c" = missing ]; then echo '{"status":{"conditions":[{"type":"Ready","status":"True"}]}}'
+    else printf '{"status":{"conditions":[{"type":"Ready","status":"True"},{"type":"gpu-fractioning.nvidia.com/Ready","status":"%s"}]}}\n' "$c"; fi ;;
+  *) echo "kubectl stub: unexpected: $*" >&2; exit 9 ;;
+esac

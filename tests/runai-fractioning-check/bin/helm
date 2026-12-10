@@ -1,0 +1,6 @@
+#!/bin/bash
+# stub helm template: record args and the -f values file, print a GpuFractioningConfig.
+printf '%s\n' "$*" > "$S/helm.args"
+prev=""
+for a in "$@"; do [ "$prev" = -f ] && cat "$a" > "$S/helm.values"; prev=$a; done
+printf -- '---\napiVersion: gpu-fractioning.kai.scheduler/v1alpha1\nkind: GpuFractioningConfig\nmetadata:\n  name: default\n'

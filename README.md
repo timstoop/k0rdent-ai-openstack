@@ -83,7 +83,7 @@ task children:apply
 task children:status  #   repeat until both are Ready (about 15 to 30 minutes)
 
 task services:plan    # phase 5: ServiceTemplates; review the plan
-task services:apply
+task services:apply   #   then checks Run:ai GPU fractioning on the child
 
 task verify           # nodes, k0rdent, OpenStack templates, add-ons
 task kubectl -- get pods -A
@@ -205,6 +205,27 @@ precondition.
 
 On the GPU nodes, the `containerd-nri` service switches on containerd's NRI,
 which Run:ai's GPU fractions need (containerd 1.7 in k0s has it off).
+
+GPU fractions also need the `GpuFractioningConfig` named `default`, which the
+`runai-cluster` chart creates as a post-install/post-upgrade hook with Helm's
+default delete policy: every upgrade deletes it and creates it again. When the
+new one does not appear, the operator has already taken the
+`gpu-fractioning.nvidia.com/Ready` condition off the GPU nodes, and the
+scheduler stops placing fractional workloads ("node is not ready for
+fractional GPU scheduling"), while whole-GPU workloads still run. Every
+services apply with a new token upgrades the chart, so `services:apply` runs
+`scripts/runai-fractioning-check.sh` afterwards, in the same `op run`. The
+script waits for the upgrade on the child to finish, recreates the config
+from the same chart template when it is missing (rendered with the
+gpu-fractioning values from `tofu output runai_fractioning`, which holds no
+secrets), and fails when the condition does not return within five minutes.
+To check at any other time, or only report (`-- --check-only`):
+
+```bash
+task services:fractioning-check
+```
+
+`task test` runs the script's offline tests (stubbed tools, no cluster).
 
 ### Access
 

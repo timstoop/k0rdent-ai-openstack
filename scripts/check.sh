@@ -10,7 +10,7 @@ fail=0
 ok() { printf 'ok    %s\n' "$1"; }
 bad() { printf 'FAIL  %s\n' "$1"; fail=1; }
 
-for tool in tofu mkectl kubectl envsubst ssh-add curl jq; do
+for tool in tofu mkectl kubectl helm envsubst ssh-add curl jq; do
     if command -v "$tool" >/dev/null 2>&1; then ok "$tool found"; else bad "$tool not found"; fi
 done
 
