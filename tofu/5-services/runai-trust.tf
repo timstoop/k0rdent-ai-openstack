@@ -66,7 +66,7 @@ locals {
         kind       = "ConfigMap"
         metadata   = { name = "registry-trust", namespace = local.trust_namespace }
         data = {
-          "ca.crt"            = var.root_ca_cert
+          "ca.crt"            = local.root_ca_pem
           "hosts.toml"        = local.trust_hosts_toml
           "cri-registry.toml" = local.trust_cri_toml
         }
@@ -82,7 +82,7 @@ locals {
             metadata = {
               labels = { app = "registry-trust" }
               annotations = {
-                "registry-trust/config-hash" = sha256(join("", [var.root_ca_cert, local.trust_hosts_toml, local.trust_cri_toml]))
+                "registry-trust/config-hash" = sha256(join("", [local.root_ca_pem, local.trust_hosts_toml, local.trust_cri_toml]))
               }
             }
             spec = {

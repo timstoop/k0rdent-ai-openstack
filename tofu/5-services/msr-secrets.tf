@@ -24,8 +24,8 @@ locals {
         type       = "kubernetes.io/tls"
         metadata   = { name = "k0rdent-poc-root-ca", namespace = "cert-manager" }
         data = {
-          "tls.crt" = base64encode(var.root_ca_cert)
-          "tls.key" = base64encode(var.root_ca_key)
+          "tls.crt" = base64encode(local.root_ca_pem)
+          "tls.key" = base64encode(local.root_ca_key_pem)
         }
       }),
       yamlencode({

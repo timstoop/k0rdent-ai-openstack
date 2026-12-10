@@ -49,7 +49,7 @@ locals {
   kyverno_values = {
     kyverno = {
       global = {
-        caCertificates = { data = var.root_ca_cert }
+        caCertificates = { data = local.root_ca_pem }
       }
     }
   }

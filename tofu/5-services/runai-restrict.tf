@@ -46,7 +46,7 @@ locals {
           attestors = [{
             name = "cosign"
             cosign = {
-              key   = { data = var.cosign_public_key }
+              key   = { data = local.cosign_public_pem }
               ctlog = { insecureIgnoreTlog = true, insecureIgnoreSCT = true }
             }
           }]
