@@ -5,9 +5,14 @@
 #     Signatures are made without a transparency log, so Kyverno ignores the
 #     tlog and SCT. Kyverno pulls signatures with the msr-pull Secret;
 #   - every Run:ai project namespace (label runai/queue) gets a NetworkPolicy
-#     that blocks all egress except DNS and MSR. Images are pulled by the
-#     kubelet, not by the Pods, so the Pods themselves need no registry access;
-#     the MSR rule is for workloads that fetch artifacts at runtime.
+#     that blocks all egress except DNS, MSR and the Run:ai ingress. Images are
+#     pulled by the kubelet, not by the Pods, so the Pods themselves need no
+#     registry access; the MSR rule is for workloads that fetch artifacts at
+#     runtime. The Run:ai ingress rule is for the oauth2-proxy sidecars Run:ai
+#     adds to workspaces with tool URLs: they log users in against the Run:ai
+#     URL, and without it they crash and the tool URLs answer 502. Traffic to
+#     the ingress IP from inside the cluster is redirected straight to the
+#     ingress-nginx Pods, so the rule names both the IP and that namespace.
 # Kyverno's background controller gets the right to manage NetworkPolicies
 # through an aggregated ClusterRole.
 
@@ -87,7 +92,10 @@ locals {
                 " \"metadata\": {\"name\": \"egress-dns-and-msr\", \"namespace\": string(object.metadata.name)},",
                 " \"spec\": {\"podSelector\": {}, \"policyTypes\": [\"Egress\"], \"egress\": [",
                 "{\"ports\": [{\"protocol\": \"UDP\", \"port\": 53}, {\"protocol\": \"TCP\", \"port\": 53}]},",
-                "{\"to\": [{\"ipBlock\": {\"cidr\": \"${openstack_networking_floatingip_v2.msr.address}/32\"}}], \"ports\": [{\"protocol\": \"TCP\", \"port\": 443}]}",
+                "{\"to\": [{\"ipBlock\": {\"cidr\": \"${openstack_networking_floatingip_v2.msr.address}/32\"}}], \"ports\": [{\"protocol\": \"TCP\", \"port\": 443}]},",
+                "{\"to\": [{\"ipBlock\": {\"cidr\": \"${openstack_networking_floatingip_v2.runai.address}/32\"}},",
+                " {\"namespaceSelector\": {\"matchLabels\": {\"kubernetes.io/metadata.name\": \"${local.runai_ingress_namespace}\"}}}],",
+                " \"ports\": [{\"protocol\": \"TCP\", \"port\": 443}]}",
                 "]}}]",
               ])
             },
