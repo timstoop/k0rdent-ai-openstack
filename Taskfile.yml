@@ -28,6 +28,7 @@ tasks:
     cmds:
       - tests/runai-fractioning-check/run.sh
       - tests/runai-cases/case5/test/dryrun.sh
+      - tests/runai-cases/case5/test/run-test.sh
 
   identity:plan:
     desc: 'Phase 0: plan the two application credentials (logs in with your own project login)'

@@ -1,6 +1,6 @@
 # Run:ai case tests
 
-Scripted acceptance cases for Run:ai on the hosted child (phase 5). Each case runs in one `op run` against the live child and writes its log to stdout and its screenshots to a results directory.
+Scripted acceptance cases for Run:ai on the hosted child (phase 5). Each case runs in one `op run` against the live child and writes its log to stdout and its log and screenshots to a new directory per run.
 
 ## Layout
 
@@ -37,8 +37,10 @@ Before a run with section A:
 
 Section A reads the MSR push login, the CA and the cosign key from 1Password, for that run only.
 
+Each run writes to its own directory, `<results dir>/run-<YYYYMMDD-HHMMSS>`: the screenshots and `run.log`, a copy of the output with tokens and passwords masked by `lib/log-filter.sed`. Earlier runs stay as they are.
+
 Scratch files go to `WORK` (default `$TMPDIR/runai-cases`).
 
 ### Offline test
 
-`task test` runs `case5/test/dryrun.sh`. It runs the whole case with kubectl, the Run:ai API, cosign, wspush and the screenshots mocked, and needs no cluster, network or credentials.
+`task test` runs `case5/test/dryrun.sh` and `case5/test/run-test.sh`. The dry run runs the whole case with kubectl, the Run:ai API, cosign, wspush and the screenshots mocked, and needs no cluster, network or credentials. `run-test.sh` checks that each run gets its own results directory and a masked `run.log`.

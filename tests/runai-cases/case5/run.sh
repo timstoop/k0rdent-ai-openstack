@@ -5,11 +5,16 @@
 #   Without WS_REF, section A builds, pushes and signs the image: the push login, the CA and the cosign key are
 #   passed as 1Password references for that run only. Run image/ws-build-local.sh first.
 #   OP_VAULT=<vault id>  vault of those items (default: the vault of TF_VAR_runai_admin_password in .env.op)
-# Output goes to stdout; screenshots to <results dir>.
+# Each run writes to its own directory <results dir>/run-<YYYYMMDD-HHMMSS>: the screenshots and run.log, a copy of
+# stdout with tokens and passwords masked (lib/log-filter.sed). Earlier runs are never overwritten.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
-OUT_DIR=$(mkdir -p "${1:?usage: run.sh <results dir> [child]}" && cd "$1" && pwd); export OUT_DIR
+results=$(mkdir -p "${1:?usage: run.sh <results dir> [child]}" && cd "$1" && pwd)
+OUT_DIR=$results/run-$(date +%Y%m%d-%H%M%S)
+[ -e "$OUT_DIR" ] && { echo "stop: $OUT_DIR exists"; exit 1; }
+mkdir -p "$OUT_DIR"; export OUT_DIR
+echo "results: $OUT_DIR"
 child=${2:-runai}
 if [ -z "${WS_REF:-}" ]; then
   v=${OP_VAULT:-$(grep -E '^TF_VAR_runai_admin_password=op://' "$root/.env.op" | cut -d/ -f3)}
@@ -19,4 +24,5 @@ if [ -z "${WS_REF:-}" ]; then
   export COSIGN_KEY="op://$v/cosign-runai-models/private key" COSIGN_PASSWORD="op://$v/cosign-runai-models/password"
   export COSIGN_PUB="op://$v/cosign-runai-models/public key"
 fi
-op run --no-masking --env-file="$root/.env.op" -- bash "$here/../lib/child-run.sh" "$child" "$here/body.sh"
+op run --no-masking --env-file="$root/.env.op" -- bash "$here/../lib/child-run.sh" "$child" "$here/body.sh" 2>&1 |
+  sed -E -u -f "$here/../lib/log-filter.sed" | tee "$OUT_DIR/run.log"
