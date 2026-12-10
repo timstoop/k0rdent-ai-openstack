@@ -68,7 +68,7 @@ locals {
   runai_ca_secret = {
     apiVersion = "v1"
     kind       = "Secret"
-    data       = { "runai-ca.pem" = base64encode(var.root_ca_cert) }
+    data       = { "runai-ca.pem" = base64encode(local.root_ca_pem) }
   }
 
   runai_child_manifests = {
@@ -79,8 +79,8 @@ locals {
         type       = "kubernetes.io/tls"
         metadata   = { name = "k0rdent-poc-root-ca", namespace = "cert-manager" }
         data = {
-          "tls.crt" = base64encode(var.root_ca_cert)
-          "tls.key" = base64encode(var.root_ca_key)
+          "tls.crt" = base64encode(local.root_ca_pem)
+          "tls.key" = base64encode(local.root_ca_key_pem)
         }
       }),
       yamlencode({
@@ -130,6 +130,9 @@ locals {
           config = {
             network = { "ingress-class" = "kourier.ingress.networking.knative.dev" }
             domain  = { (local.runai_inference_domain) = "" }
+            # Knative's own default is already true; Run:ai reads this key to
+            # decide whether inference workloads may scale to zero.
+            autoscaler = { "enable-scale-to-zero" = "true" }
             features = {
               "kubernetes.podspec-affinity"                = "enabled"
               "kubernetes.podspec-init-containers"         = "enabled"
@@ -157,9 +160,15 @@ locals {
         apiVersion = "networking.k8s.io/v1"
         kind       = "Ingress"
         metadata = {
-          name        = "knative-inference"
-          namespace   = "knative-serving"
-          annotations = { "cert-manager.io/cluster-issuer" = local.ca_issuer_name }
+          name      = "knative-inference"
+          namespace = "knative-serving"
+          # The first request after a scale to zero waits for the model to
+          # load (up to 10 minutes); nginx's 60 s default would cut it off.
+          annotations = {
+            "cert-manager.io/cluster-issuer"                 = local.ca_issuer_name
+            "nginx.ingress.kubernetes.io/proxy-read-timeout" = "660"
+            "nginx.ingress.kubernetes.io/proxy-send-timeout" = "660"
+          }
         }
         spec = {
           ingressClassName = "nginx"

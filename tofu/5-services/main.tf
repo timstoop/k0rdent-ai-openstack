@@ -11,6 +11,12 @@
 
 locals {
   kgst_repository = "oci://ghcr.io/k0rdent/catalog/charts"
+
+  # PEM values from 1Password, each ending in exactly one newline, so the plan does not change with
+  # how the field's trailing newline comes through.
+  root_ca_pem       = "${trimspace(var.root_ca_cert)}\n"
+  root_ca_key_pem   = "${trimspace(var.root_ca_key)}\n"
+  cosign_public_pem = "${trimspace(var.cosign_public_key)}\n"
 }
 
 resource "helm_release" "catalog_template" {
