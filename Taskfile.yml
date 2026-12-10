@@ -27,6 +27,7 @@ tasks:
     desc: Offline tests of the helper scripts (stubbed tools, no cluster or credentials)
     cmds:
       - tests/runai-fractioning-check/run.sh
+      - tests/runai-cases/case5/test/dryrun.sh
 
   identity:plan:
     desc: 'Phase 0: plan the two application credentials (logs in with your own project login)'
@@ -151,6 +152,11 @@ tasks:
     desc: 'Phase 5: check Run:ai GPU fractioning on the child, and recreate the GpuFractioningConfig if missing (-- --check-only to only report)'
     cmds:
       - '{{.OP_RUN}} {{.TO_CLUSTER}} scripts/runai-fractioning-check.sh {{.CLI_ARGS}}'
+
+  runai:case5:
+    desc: 'Run:ai case 5 on the child: workspace with Jupyter and VS Code, fractional GPU, idle GPU limit (-- <results dir>; WS_REF=<image> skips the image build)'
+    cmds:
+      - tests/runai-cases/case5/run.sh {{.CLI_ARGS}}
 
   services:destroy:
     desc: 'Phase 5: remove the ServiceTemplates'

@@ -1,0 +1,3 @@
+#!/bin/bash
+# Stand-in for cosign in the dry run: prints its verb and target, succeeds.
+echo "cosign-mock $1 ${*: -1}"

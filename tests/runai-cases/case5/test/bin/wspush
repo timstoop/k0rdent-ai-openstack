@@ -1,0 +1,10 @@
+#!/bin/bash
+# Stand-in for wspush in the dry run (push <tar> <target> | append <base> <layer> <target>): checks args and env.
+[ -n "$MSR_CA" ] && [ -n "$PUSH_USER" ] && [ -n "$PUSH_PW" ] || { echo "wspush-mock: env missing" >&2; exit 1; }
+case "$1" in
+  push) [ -s "$2" ] || exit 1; t=$3 ;;
+  append) [ -s "$3" ] || exit 1; t=$4; echo "wspush-mock: base=$2" ;;
+  *) echo "wspush-mock: bad mode $1" >&2; exit 1 ;;
+esac
+echo "wspush-mock: $1 proxy=$HTTPS_PROXY target=$t"
+echo "RESULT ref=${t%%:*}@sha256:feed seconds=1"
