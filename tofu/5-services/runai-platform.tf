@@ -13,8 +13,12 @@
 #     runai-ca-cert in runai-backend and runai (global.customCA).
 #
 # Names: runai.<zone> serves the UI and API and is also the cluster URL; the
-# inference endpoints live under *.runai-inference.<zone>. Workspaces use
-# path-based routing (subdomainSupport false), so no wildcard below runai.
+# inference endpoints live under *.runai-inference.<zone>. Workspace tools get
+# their own host below the cluster URL, <project>-<workload>[-url-N].runai.<zone>
+# (subdomainSupport true): tools such as code-server only serve from /, which
+# path-based tool URLs cannot give them. That needs the wildcard record, the
+# wildcard certificate in runai-cluster-domain-star-tls-secret and the Ingress
+# runai-cluster-domain-star-ingress, all below.
 #
 # The cluster part needs a registration on the control plane first: the
 # runai-register script creates the cluster through the API and passes its
@@ -28,7 +32,7 @@ resource "openstack_networking_floatingip_v2" "runai" {
 }
 
 resource "openstack_dns_recordset_v2" "runai" {
-  for_each = toset([local.runai_fqdn, "*.${local.runai_inference_domain}"])
+  for_each = toset([local.runai_fqdn, "*.${local.runai_fqdn}", "*.${local.runai_inference_domain}"])
   zone_id  = data.openstack_dns_zone_v2.poc.id
   name     = "${each.key}."
   type     = "A"
@@ -113,6 +117,29 @@ locals {
           secretName = "runai-backend-tls"
           dnsNames   = [local.runai_fqdn]
           issuerRef  = { kind = "ClusterIssuer", name = local.ca_issuer_name }
+        }
+      }),
+      # Host-based workspace tool URLs: the wildcard certificate and the
+      # Ingress that names it, under the names Run:ai expects. The Ingress has
+      # no backend; Run:ai adds one Ingress per tool.
+      yamlencode({
+        apiVersion = "cert-manager.io/v1"
+        kind       = "Certificate"
+        metadata   = { name = "runai-cluster-domain-star-tls", namespace = "runai" }
+        spec = {
+          secretName = "runai-cluster-domain-star-tls-secret"
+          dnsNames   = ["*.${local.runai_fqdn}"]
+          issuerRef  = { kind = "ClusterIssuer", name = local.ca_issuer_name }
+        }
+      }),
+      yamlencode({
+        apiVersion = "networking.k8s.io/v1"
+        kind       = "Ingress"
+        metadata   = { name = "runai-cluster-domain-star-ingress", namespace = "runai" }
+        spec = {
+          ingressClassName = "nginx"
+          tls              = [{ hosts = ["*.${local.runai_fqdn}"], secretName = "runai-cluster-domain-star-tls-secret" }]
+          rules            = [{ host = "*.${local.runai_fqdn}" }]
         }
       }),
     ])
@@ -202,7 +229,9 @@ locals {
     controlPlane = { url = "https://${local.runai_fqdn}", bootstrapToken = var.runai_bootstrap_token }
     cluster      = { uid = var.runai_cluster_uid, url = "https://${local.runai_fqdn}" }
     clusterConfig = {
-      global = { ingress = { ingressClass = "nginx" }, subdomainSupport = false }
+      # Explicit: when unset, the chart's upgrade hook sets false for clusters
+      # first installed before 2.25 or of unknown version.
+      global = { ingress = { ingressClass = "nginx" }, subdomainSupport = true }
     }
     global                  = { customCA = { enabled = true } }
     kai-resource-management = local.runai_resource_management_values
