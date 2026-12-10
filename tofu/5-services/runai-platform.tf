@@ -204,15 +204,19 @@ locals {
     clusterConfig = {
       global = { ingress = { ingressClass = "nginx" }, subdomainSupport = false }
     }
-    global = { customCA = { enabled = true } }
-    # k0s runs containerd on its own socket. With the default
-    # (/run/containerd/containerd.sock) fractiond runs, but its retroactive
-    # enforcement (stopping fraction containers that bypassed NRI) silently
-    # never fires.
-    kai-resource-management = {
-      kai-scheduler = {
-        gpu-fractioning = { fractioningAgent = { criSocketPath = "/run/k0s/containerd.sock" } }
-      }
+    global                  = { customCA = { enabled = true } }
+    kai-resource-management = local.runai_resource_management_values
+  }
+
+  # k0s runs containerd on its own socket. With the default
+  # (/run/containerd/containerd.sock) fractiond runs, but its retroactive
+  # enforcement (stopping fraction containers that bypassed NRI) silently
+  # never fires. Kept apart from the other runai-cluster values (which hold the
+  # bootstrap token) so that scripts/runai-fractioning-check.sh can render the
+  # chart's GpuFractioningConfig from an output without secrets.
+  runai_resource_management_values = {
+    kai-scheduler = {
+      gpu-fractioning = { fractioningAgent = { criSocketPath = "/run/k0s/containerd.sock" } }
     }
   }
 
@@ -371,4 +375,18 @@ output "runai_url" {
 
 output "runai_ingress_ip" {
   value = openstack_networking_floatingip_v2.runai.address
+}
+
+# What scripts/runai-fractioning-check.sh needs to render the runai-cluster
+# chart's GpuFractioningConfig and to reach the child. No secrets: only the
+# gpu-fractioning part of the chart values. Null until the cluster is registered.
+output "runai_fractioning" {
+  value = var.runai_cluster_uid == "" ? null : {
+    repository   = var.upstream_service_templates["runai-cluster"].repository
+    chart        = var.upstream_service_templates["runai-cluster"].chart
+    version      = var.upstream_service_templates["runai-cluster"].version
+    values       = yamlencode({ kai-resource-management = local.runai_resource_management_values })
+    cluster_name = var.hosted_cluster_name
+    namespace    = var.k0rdent_namespace
+  }
 }

@@ -23,6 +23,11 @@ tasks:
     cmds:
       - '{{.OP_RUN}} scripts/check.sh'
 
+  test:
+    desc: Offline tests of the helper scripts (stubbed tools, no cluster or credentials)
+    cmds:
+      - tests/runai-fractioning-check/run.sh
+
   identity:plan:
     desc: 'Phase 0: plan the two application credentials (logs in with your own project login)'
     dir: '{{.IDENTITY}}'
@@ -130,10 +135,22 @@ tasks:
       - '{{.OP_RUN}} {{.TO_CLUSTER}} tofu plan -out=tfplan'
 
   services:apply:
-    desc: 'Phase 5: apply the plan made by services:plan'
+    desc: 'Phase 5: apply the plan made by services:plan, then check Run:ai GPU fractioning on the child'
     dir: '{{.SERVICES}}'
+    vars:
+      SINCE:
+        sh: date -u +%Y-%m-%dT%H:%M:%SZ
     cmds:
-      - '{{.OP_RUN}} {{.TO_CLUSTER}} tofu apply tfplan'
+      # One op run for both: the check waits for the runai-cluster upgrade the apply starts on the
+      # child, then makes sure the chart's GpuFractioningConfig survived it (scripts/runai-fractioning-check.sh).
+      - >-
+        {{.OP_RUN}} {{.TO_CLUSTER}} sh -c 'tofu apply tfplan && "$0" --since "$1"'
+        {{.ROOT_DIR}}/scripts/runai-fractioning-check.sh {{.SINCE}}
+
+  services:fractioning-check:
+    desc: 'Phase 5: check Run:ai GPU fractioning on the child, and recreate the GpuFractioningConfig if missing (-- --check-only to only report)'
+    cmds:
+      - '{{.OP_RUN}} {{.TO_CLUSTER}} scripts/runai-fractioning-check.sh {{.CLI_ARGS}}'
 
   services:destroy:
     desc: 'Phase 5: remove the ServiceTemplates'
