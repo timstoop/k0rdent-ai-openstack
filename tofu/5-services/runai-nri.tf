@@ -25,8 +25,9 @@ locals {
       socket_path = "/var/run/nri/nri.sock"
   EOT
 
-  # Pinned busybox (sh, cmp, cp, chroot).
-  runai_nri_image = "quay.io/prometheus/busybox@sha256:77cb5ce2b059b97b574c6b2e861be24b45b0d50c5787f2ccf5e609dd964ed1dc"
+  # The node trust image (sh, cmp, cp, mv, chroot), already pulled on every
+  # node. It runs as uid 100 by default, so both containers set uid 0.
+  runai_nri_image = var.node_trust_image
 
   runai_nri_manifests = {
     "nri.yaml" = join("\n---\n", [
@@ -55,7 +56,7 @@ locals {
               initContainers = [{
                 name            = "install"
                 image           = local.runai_nri_image
-                securityContext = { privileged = true }
+                securityContext = { privileged = true, runAsUser = 0 }
                 command = ["sh", "-c", join("\n", [
                   "set -e",
                   "dst=/host/etc/k0s/containerd.d/nri.toml",
@@ -71,8 +72,9 @@ locals {
                 ]
               }]
               containers = [{
-                name  = "wait"
-                image = local.runai_nri_image
+                name            = "wait"
+                image           = local.runai_nri_image
+                securityContext = { runAsUser = 0 }
                 # /var/run is an absolute symlink to /run, so look under /host/run.
                 command      = ["sh", "-c", "while true; do test -S /host/run/nri/nri.sock && echo nri-socket-present || echo nri-socket-missing; sleep 3600; done"]
                 resources    = { requests = { cpu = "1m", memory = "8Mi" }, limits = { memory = "16Mi" } }

@@ -98,6 +98,11 @@ resource "kubernetes_manifest" "runai_services" {
             namespace = "kube-system"
             dependsOn = [{ name = "gpu-operator", namespace = "gpu-operator" }]
           },
+          {
+            template  = kubernetes_manifest.node_inotify_template.manifest.metadata.name
+            name      = "node-inotify"
+            namespace = "kube-system"
+          },
         ]
       }
     }
