@@ -64,6 +64,11 @@ locals {
           "loadbalancer.openstack.org/floating-network-id"   = data.openstack_networking_network_v2.external.id
           "loadbalancer.openstack.org/keep-floatingip"       = "true"
           "loadbalancer.openstack.org/enable-health-monitor" = "true"
+          # Octavia cuts a connection after 50 s without data by default. A
+          # request to a scaled-to-zero inference endpoint waits for the model
+          # to load: allow as long as the ingress itself does (660 s).
+          "loadbalancer.openstack.org/timeout-client-data" = "660000"
+          "loadbalancer.openstack.org/timeout-member-data" = "660000"
         }
       }
     }
@@ -155,8 +160,15 @@ locals {
         spec = {
           ingress = { kourier = { enabled = true, "service-type" = "ClusterIP" } }
           config = {
-            network = { "ingress-class" = "kourier.ingress.networking.knative.dev" }
-            domain  = { (local.runai_inference_domain) = "" }
+            network = {
+              "ingress-class" = "kourier.ingress.networking.knative.dev"
+              # One label below the inference domain, so the wildcard DNS
+              # record, certificate and ingress rule above match every
+              # endpoint. Knative's default <name>.<namespace>.<domain> is two
+              # labels deep and gets nginx's fallback certificate and a 404.
+              "domain-template" = "{{.Name}}-{{.Namespace}}.{{.Domain}}"
+            }
+            domain = { (local.runai_inference_domain) = "" }
             # Knative's own default is already true; Run:ai reads this key to
             # decide whether inference workloads may scale to zero.
             autoscaler = { "enable-scale-to-zero" = "true" }
@@ -168,13 +180,18 @@ locals {
               "kubernetes.podspec-schedulername"           = "enabled"
               "kubernetes.podspec-securitycontext"         = "enabled"
               "kubernetes.podspec-tolerations"             = "enabled"
-              "kubernetes.podspec-emptydir"                = "enabled"
+              "kubernetes.podspec-volumes-emptydir"        = "enabled"
               "kubernetes.podspec-fieldref"                = "enabled"
               "kubernetes.containerspec-addcapabilities"   = "enabled"
               "kubernetes.podspec-nodeselector"            = "enabled"
               "multi-container"                            = "enabled"
               "kubernetes.podspec-hostipc"                 = "enabled"
               "kubernetes.podspec-hostnetwork"             = "enabled"
+              # Test cluster only: the Gemma inference service of test case 4
+              # reads its weights from local storage on the GPU node (hostPath),
+              # because Cinder volumes do not attach to the GPU VM. A test
+              # setting, documented in the case 4 results.
+              "kubernetes.podspec-volumes-hostpath" = "enabled"
             }
             observability = {
               "request-metrics-protocol" = "http/protobuf"
