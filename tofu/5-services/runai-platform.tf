@@ -128,8 +128,15 @@ locals {
         spec = {
           ingress = { kourier = { enabled = true, "service-type" = "ClusterIP" } }
           config = {
-            network = { "ingress-class" = "kourier.ingress.networking.knative.dev" }
-            domain  = { (local.runai_inference_domain) = "" }
+            network = {
+              "ingress-class" = "kourier.ingress.networking.knative.dev"
+              # One label below the inference domain, so the wildcard DNS
+              # record, certificate and ingress rule above match every
+              # endpoint. Knative's default <name>.<namespace>.<domain> is two
+              # labels deep and gets nginx's fallback certificate and a 404.
+              "domain-template" = "{{.Name}}-{{.Namespace}}.{{.Domain}}"
+            }
+            domain = { (local.runai_inference_domain) = "" }
             # Knative's own default is already true; Run:ai reads this key to
             # decide whether inference workloads may scale to zero.
             autoscaler = { "enable-scale-to-zero" = "true" }
