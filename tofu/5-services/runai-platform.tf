@@ -148,6 +148,11 @@ locals {
               "multi-container"                            = "enabled"
               "kubernetes.podspec-hostipc"                 = "enabled"
               "kubernetes.podspec-hostnetwork"             = "enabled"
+              # Test cluster only: the Gemma inference service of test case 4
+              # reads its weights from local storage on the GPU node (hostPath),
+              # because Cinder volumes do not attach to the GPU VM. A test
+              # setting, documented in the case 4 results.
+              "kubernetes.podspec-hostpath" = "enabled"
             }
             observability = {
               "request-metrics-protocol" = "http/protobuf"
