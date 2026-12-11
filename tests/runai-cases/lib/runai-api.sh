@@ -33,8 +33,15 @@ wait_phase() { # wait_phase <name> <regex> <max seconds>: prints phase changes, 
     sleep 5
   done
 }
-shots() { # shots <subdir> <name=path>...
-  local spki; spki=$(bash "$LIB/spki.sh" "$rhost" "$rip" 443 "$cafile") || { echo "shots: spki verify failed, no screenshots"; return; }
+shots() { # shots <subdir> <name=path or name=https://<tool host>/path>...
+  # Pins the SPKI of the Run:ai host and of every tool host named in a full URL, each verified against the site CA.
+  local spki s h a
+  spki=$(bash "$LIB/spki.sh" "$rhost" "$rip" 443 "$cafile") || { echo "shots: spki verify failed, no screenshots"; return; }
+  for a in "${@:2}"; do
+    case "${a#*=}" in https://*) h=${a#*=https://}; h=${h%%/*} ;; *) continue ;; esac
+    s=$(bash "$LIB/spki.sh" "$h" "$rip" 443 "$cafile") || { echo "shots: spki verify failed for $h, no screenshots"; return; }
+    case ",$spki," in *",$s,"*) ;; *) spki="$spki,$s" ;; esac
+  done
   SHOTS_USER=$RUNAI_ADMIN_USER SHOTS_PASSWORD=$TF_VAR_runai_admin_password $SHOTS "$url/" "$rip" "$spki" "$OUT_DIR/$1" "${@:2}" 2>&1 | grep '^shots:'
 }
 gpuview() {

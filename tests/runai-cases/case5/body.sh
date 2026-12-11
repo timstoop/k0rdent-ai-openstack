@@ -11,7 +11,7 @@
 # Extra env from the op run: PUSH_USER PUSH_PW MSR_CA COSIGN_KEY COSIGN_PASSWORD COSIGN_PUB.
 # shellcheck source=/dev/null
 source "$lib/runai-api.sh"
-# ws_cmd: the workspace start command (code-server behind strip-proxy.py under its path)
+# ws_cmd: the workspace start command (Jupyter and code-server, each on its own host-based tool URL)
 # shellcheck source=/dev/null
 CASE5=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "$CASE5/ws-cmd.sh"
@@ -156,8 +156,9 @@ for sc in runai-oauth2-proxy-0 runai-oauth2-proxy-1; do   # the login sidecars b
   { K -n runai-team-ws logs "$pod" -c "$sc" --tail 12 2>&1; K -n runai-team-ws logs "$pod" -c "$sc" --previous --tail 12 2>&1; } |
     grep -v -i -E 'cookie|secret|token|password' | cut -c1-240 | sed "s/^/     $sc| /"
 done
-for u in $urls; do echo "   GET $u (no session): $(C -o /dev/null -w '%{http_code}' "$u")"; done
-shots 1-tools workspace-list=/workloads ${jp:+jupyter=$jp} ${cp:+code-server=$cp}
+# Tool hosts (*.<Run:ai host>) resolve only inside the site network: pin each to the ingress IP like the Run:ai host.
+for u in $urls; do h=${u#https://}; h=${h%%/*}; echo "   GET $u (no session): $(C --resolve "$h:443:$rip" -o /dev/null -w '%{http_code}' "$u")"; done
+shots 1-tools workspace-list=/workloads ${ju:+jupyter=$ju} ${cu:+code-server=$cu}
 
 echo "== D. GPU script in the workspace, then idle"
 # The 90 s GPU loop needs more than K's 60 s limit: KL is K with a 200 s limit (mocked in the dry run).

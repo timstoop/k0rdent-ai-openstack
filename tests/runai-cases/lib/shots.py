@@ -1,6 +1,6 @@
 """Screenshots of the Run:ai UI for the test results.
 
-Usage: shots.py <base url> <ip> <spki sha256 b64> <out dir> <name=path> [<name=path> ...]
+Usage: shots.py <base url> <ip> <spki sha256 b64[,...]> <out dir> <name=path|name=https://url> [...]
 Login user from SHOTS_USER, password from SHOTS_PASSWORD (env only, never on disk).
 TLS: the server certificate is pinned by its SPKI hash (computed by the caller after a verified
 curl/openssl check against the site CA), so no blanket certificate bypass.
@@ -20,7 +20,10 @@ def main():
     host = urlparse(base).hostname
     os.makedirs(out, exist_ok=True)
     user, pw = os.environ["SHOTS_USER"], os.environ["SHOTS_PASSWORD"]
-    args = [f"--host-resolver-rules=MAP {host} {ip}", f"--ignore-certificate-errors-spki-list={spki}"]
+    # The Run:ai host and its tool hosts (*.<host>, host-based tool URLs) all resolve to the ingress IP; the site
+    # zone resolves only inside the site network. spki may hold several comma-separated pins.
+    args = [f"--host-resolver-rules=MAP {host} {ip}, MAP *.{host} {ip}",
+            f"--ignore-certificate-errors-spki-list={spki}"]
     with sync_playwright() as p, tempfile.TemporaryDirectory() as prof:
         ctx = p.chromium.launch_persistent_context(prof, headless=True, args=args,
                                                    viewport={"width": 1600, "height": 1000})
@@ -49,6 +52,8 @@ def main():
                         page.wait_for_load_state("networkidle", timeout=60000)
                         time.sleep(1)
                     print(f"shots: {name} {path} landed on {urlparse(page.url).path}", flush=True)
+                elif path.startswith("https://"):  # a full URL, for example a host-based tool URL
+                    page.goto(path, wait_until="networkidle", timeout=60000)
                 else:
                     page.goto(base.rstrip("/") + path, wait_until="networkidle", timeout=60000)
                 time.sleep(4)
