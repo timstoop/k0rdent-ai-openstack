@@ -227,6 +227,11 @@ task services:fractioning-check
 
 `task test` runs the script's offline tests (stubbed tools, no cluster).
 
+Scripted acceptance cases for Run:ai are in `tests/runai-cases/`, described
+in its README. For example, `task runai:case5 -- <results dir>` runs a
+workspace with Jupyter and VS Code on a fractional GPU and checks the idle GPU
+limit.
+
 ### Access
 
 The API and the MKE 4 dashboard are on the load balancer

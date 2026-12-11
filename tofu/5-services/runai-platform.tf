@@ -406,6 +406,15 @@ output "runai_ingress_ip" {
   value = openstack_networking_floatingip_v2.runai.address
 }
 
+# Read by the Run:ai case tests (tests/runai-cases/lib/site.sh).
+output "runai_admin_user" {
+  value = var.runai_admin_user
+}
+
+output "msr_fqdn" {
+  value = local.msr_fqdn
+}
+
 # What scripts/runai-fractioning-check.sh needs to render the runai-cluster
 # chart's GpuFractioningConfig and to reach the child. No secrets: only the
 # gpu-fractioning part of the chart values. Null until the cluster is registered.

@@ -1,0 +1,40 @@
+# Case 5 (sed fills @BUILD_NS@ and @MSR@): mirror the Jupyter PyTorch base (by digest, linux/amd64) into MSR from inside the cluster, like the vLLM
+# mirror. The code-server layer is appended afterwards from the workstation (wspush append), so only that layer uses the tunnel.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: mirror-ws-base
+  namespace: "@BUILD_NS@"
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 2400
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: skopeo
+          image: quay.io/skopeo/stable@sha256:497c4983a5dd1bfb85d953edabb534f6d34ddee7db19871d45a3f8eff0173281
+          command: ["sh", "-c"]
+          args:
+            - >-
+              start=$(date +%s);
+              skopeo copy -q --retry-times 3 --override-os linux --override-arch amd64
+              --dest-cert-dir /ca --dest-authfile /auth/config.json --digestfile /tmp/digest
+              docker://quay.io/jupyter/pytorch-notebook@sha256:3827e4815c9e7eb507d9954d2d554186785509bb602874e43f2e16c3e1e4dbfe
+              docker://@MSR@/runai/workspace-jupyter-code-server:base-pytorch-2.11.0
+              && echo "RESULT digest=$(cat /tmp/digest) seconds=$(( $(date +%s) - start ))"
+          resources:
+            requests: {cpu: "1", memory: 1Gi}
+            limits: {memory: 4Gi}
+          volumeMounts:
+            - {name: ca, mountPath: /ca, readOnly: true}
+            - {name: auth, mountPath: /auth, readOnly: true}
+            - {name: tmp, mountPath: /var/tmp}
+      volumes:
+        - name: ca
+          configMap: {name: msr-ca}
+        - name: auth
+          secret: {secretName: msr-push}
+        - name: tmp
+          emptyDir: {sizeLimit: 30Gi}
