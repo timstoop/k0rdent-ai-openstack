@@ -153,7 +153,7 @@ locals {
               "kubernetes.podspec-schedulername"           = "enabled"
               "kubernetes.podspec-securitycontext"         = "enabled"
               "kubernetes.podspec-tolerations"             = "enabled"
-              "kubernetes.podspec-emptydir"                = "enabled"
+              "kubernetes.podspec-volumes-emptydir"        = "enabled"
               "kubernetes.podspec-fieldref"                = "enabled"
               "kubernetes.containerspec-addcapabilities"   = "enabled"
               "kubernetes.podspec-nodeselector"            = "enabled"
