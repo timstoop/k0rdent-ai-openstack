@@ -44,9 +44,10 @@ locals {
             tolerations       = [{ operator = "Exists" }]
             priorityClassName = "system-node-critical"
             initContainers = [{
-              name            = "set"
-              image           = var.node_trust_image
-              securityContext = { privileged = true }
+              name  = "set"
+              image = var.node_trust_image
+              # The image's default user (uid 100) cannot write /proc/sys.
+              securityContext = { privileged = true, runAsUser = 0 }
               command         = ["sh", "-c", local.node_inotify_script]
             }]
             containers = [{
