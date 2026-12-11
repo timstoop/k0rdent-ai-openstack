@@ -152,7 +152,7 @@ locals {
               # reads its weights from local storage on the GPU node (hostPath),
               # because Cinder volumes do not attach to the GPU VM. A test
               # setting, documented in the case 4 results.
-              "kubernetes.podspec-hostpath" = "enabled"
+              "kubernetes.podspec-volumes-hostpath" = "enabled"
             }
             observability = {
               "request-metrics-protocol" = "http/protobuf"
