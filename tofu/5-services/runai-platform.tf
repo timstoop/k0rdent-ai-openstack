@@ -60,6 +60,11 @@ locals {
           "loadbalancer.openstack.org/floating-network-id"   = data.openstack_networking_network_v2.external.id
           "loadbalancer.openstack.org/keep-floatingip"       = "true"
           "loadbalancer.openstack.org/enable-health-monitor" = "true"
+          # Octavia cuts a connection after 50 s without data by default. A
+          # request to a scaled-to-zero inference endpoint waits for the model
+          # to load: allow as long as the ingress itself does (660 s).
+          "loadbalancer.openstack.org/timeout-client-data" = "660000"
+          "loadbalancer.openstack.org/timeout-member-data" = "660000"
         }
       }
     }
