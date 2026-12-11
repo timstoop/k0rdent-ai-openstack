@@ -45,13 +45,13 @@ locals {
             priorityClassName = "system-node-critical"
             initContainers = [{
               name            = "set"
-              image           = local.runai_nri_image
+              image           = var.node_trust_image
               securityContext = { privileged = true }
               command         = ["sh", "-c", local.node_inotify_script]
             }]
             containers = [{
               name      = "wait"
-              image     = local.runai_nri_image
+              image     = var.node_trust_image
               command   = ["sh", "-c", "while true; do sleep 3600; done"]
               resources = { requests = { cpu = "1m", memory = "8Mi" }, limits = { memory = "16Mi" } }
             }]
