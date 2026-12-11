@@ -73,16 +73,22 @@ resource "openstack_compute_instance_v2" "node" {
     uuid = data.openstack_networking_network_v2.nodes.id
   }
 
+  # Without a boot volume, Nova boots the image on the flavor's local root disk.
+  image_id = var.boot_from_volume ? null : var.image_id
+
   # Nova creates the boot volume from the image itself, so tofu never calls the
   # Cinder API (which need not be reachable from where tofu runs).
-  block_device {
-    uuid                  = var.image_id
-    source_type           = "image"
-    destination_type      = "volume"
-    volume_size           = var.volume_size
-    volume_type           = var.volume_type
-    boot_index            = 0
-    delete_on_termination = true
+  dynamic "block_device" {
+    for_each = var.boot_from_volume ? [1] : []
+    content {
+      uuid                  = var.image_id
+      source_type           = "image"
+      destination_type      = "volume"
+      volume_size           = var.volume_size
+      volume_type           = var.volume_type
+      boot_index            = 0
+      delete_on_termination = true
+    }
   }
 
   user_data = templatefile("${path.module}/templates/cloud-init.yaml.tftpl", {

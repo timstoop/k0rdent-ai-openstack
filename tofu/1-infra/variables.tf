@@ -53,8 +53,14 @@ variable "worker_count" {
   }
 }
 
+variable "boot_from_volume" {
+  description = "Boot every node from a Cinder volume (volume_size, volume_type). False boots from the flavor's local root disk instead and uses no Cinder volume per node. Changing it replaces every node."
+  type        = bool
+  default     = true
+}
+
 variable "volume_size" {
-  description = "Boot volume size in GB for every node: the OS, container images, etcd on the controllers and logs."
+  description = "Boot volume size in GB for every node (boot_from_volume): the OS, container images, etcd on the controllers and logs."
   type        = number
   default     = 60
 }
