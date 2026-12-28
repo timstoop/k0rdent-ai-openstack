@@ -4,6 +4,11 @@
 #     carry a cosign signature from the key in 1Password cosign-runai-models.
 #     Signatures are made without a transparency log, so Kyverno ignores the
 #     tlog and SCT. Kyverno pulls signatures with the msr-pull Secret;
+#   - Pods in a Run:ai project namespace (label runai/queue) may only use
+#     images from MSR. Two sidecars that the platform injects into workloads
+#     come from other registries and are allowed by repository: the Knative
+#     queue proxy and the oauth2-proxy of Run:ai's tool URLs. System
+#     namespaces are not covered;
 #   - every Run:ai project namespace (label runai/queue) gets a NetworkPolicy
 #     that blocks all egress except DNS, MSR, the Run:ai ingress and Run:ai's
 #     session Redis. Images are pulled by the kubelet, not by the Pods, so the
@@ -19,6 +24,16 @@
 # through an aggregated ClusterRole.
 
 locals {
+  # Image reference prefixes a Pod in a Run:ai project namespace may use. Each
+  # ends in a separator, so a prefix cannot match a longer repository name.
+  runai_allowed_image_prefixes = [
+    "${local.msr_fqdn}/",
+    "gcr.io/knative-releases/knative.dev/serving/cmd/queue@",
+    "gcr.io/knative-releases/knative.dev/serving/cmd/queue:",
+    "quay.io/oauth2-proxy/oauth2-proxy@",
+    "quay.io/oauth2-proxy/oauth2-proxy:",
+  ]
+
   runai_restrict_manifests = {
     "rbac.yaml" = yamlencode({
       apiVersion = "rbac.authorization.k8s.io/v1"
@@ -61,6 +76,37 @@ locals {
             # Every container kind: the model images run as initContainers.
             expression = "['containers', 'initContainers', 'ephemeralContainers'].all(k, !(k in images) || images[k].map(image, verifyImageSignatures(image, [attestors.cosign])).all(e, e > 0))"
             message    = "images from ${local.msr_fqdn}/runai must be signed with the cosign-runai-models key"
+          }]
+        }
+      }),
+      yamlencode({
+        apiVersion = "policies.kyverno.io/v1"
+        kind       = "ValidatingPolicy"
+        metadata   = { name = "runai-images-from-msr" }
+        spec = {
+          validationActions = [var.runai_registry_policy_action]
+          matchConstraints = {
+            resourceRules = [{
+              apiGroups   = [""]
+              apiVersions = ["v1"]
+              operations  = ["CREATE", "UPDATE"]
+              resources   = ["pods"]
+            }]
+            namespaceSelector = {
+              matchExpressions = [{ key = "runai/queue", operator = "Exists" }]
+            }
+          }
+          variables = [{
+            name       = "allowed"
+            expression = "[${join(", ", [for p in local.runai_allowed_image_prefixes : "'${p}'"])}]"
+          }]
+          validations = [{
+            expression = join(" && ", [
+              "object.spec.containers.all(c, variables.allowed.exists(p, c.image.startsWith(p)))",
+              "(!has(object.spec.initContainers) || object.spec.initContainers.all(c, variables.allowed.exists(p, c.image.startsWith(p))))",
+              "(!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, variables.allowed.exists(p, c.image.startsWith(p))))",
+            ])
+            message = "images in a Run:ai project namespace must come from ${local.msr_fqdn}"
           }]
         }
       }),

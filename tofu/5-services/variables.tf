@@ -133,6 +133,12 @@ variable "msr_config_image" {
   default     = "quay.io/curl/curl:8.11.1"
 }
 
+variable "msr_runai_content_trust" {
+  description = "Cosign content trust on the MSR project runai (msr-config.tf): true makes MSR refuse to serve unsigned artifacts from that project. Switch it on only when every image in the project is signed."
+  type        = bool
+  default     = false
+}
+
 variable "hosted_cluster_name" {
   description = "Name of the hosted-control-plane child cluster (tofu/4-children), which gets the registry trust."
   type        = string
@@ -178,6 +184,17 @@ variable "runai_admin_password" {
   validation {
     condition     = can(regex("[A-Z]", var.runai_admin_password)) && can(regex("[a-z]", var.runai_admin_password)) && can(regex("[0-9]", var.runai_admin_password)) && can(regex("[!@#$%^&*]", var.runai_admin_password)) && length(var.runai_admin_password) >= 8
     error_message = "runai_admin_password needs upper case, lower case, a digit, one of !@#$%^&* and at least 8 characters."
+  }
+}
+
+variable "runai_registry_policy_action" {
+  description = "Action of the policy that limits Pods in Run:ai project namespaces to images from MSR (runai-restrict.tf): Audit reports violations, Deny refuses the Pod."
+  type        = string
+  default     = "Audit"
+
+  validation {
+    condition     = contains(["Audit", "Deny"], var.runai_registry_policy_action)
+    error_message = "runai_registry_policy_action must be Audit or Deny."
   }
 }
 
