@@ -139,6 +139,45 @@ variable "msr_runai_content_trust" {
   default     = false
 }
 
+variable "msr_proxy_cache_project" {
+  description = "Name of a private MSR proxy-cache project for Docker Hub (msr-config.tf), or empty for none. Images from it are refused in Run:ai project namespaces (runai-restrict.tf), because MSR cannot limit what a proxy cache fetches."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^([a-z0-9]+([._-][a-z0-9]+)*)?$", var.msr_proxy_cache_project))
+    error_message = "msr_proxy_cache_project must be a Harbor project name (lower case letters, digits, and . _ - between them) or empty."
+  }
+}
+
+variable "msr_proxy_cache_quota_gib" {
+  description = "Storage quota of the MSR proxy-cache project, in GiB."
+  type        = number
+  default     = 10
+}
+
+variable "msr_proxy_cache_guests" {
+  description = "MSR user names that get the Guest role (pull only) on the proxy-cache project. The users must exist."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for u in var.msr_proxy_cache_guests : can(regex("^[A-Za-z0-9._-]+$", u))])
+    error_message = "msr_proxy_cache_guests may hold only letters, digits, and . _ - per user name."
+  }
+}
+
+variable "msr_gc_cron" {
+  description = "Schedule for MSR garbage collection as a six-field cron (seconds first, UTC), for example \"0 0 3 * * 0\" for Sundays 03:00, or empty for no schedule. Untagged artifacts are kept."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^([0-9*/,-]+( [0-9*/,-]+){5})?$", var.msr_gc_cron))
+    error_message = "msr_gc_cron must be six cron fields of digits and * / , - or empty."
+  }
+}
+
 variable "hosted_cluster_name" {
   description = "Name of the hosted-control-plane child cluster (tofu/4-children), which gets the registry trust."
   type        = string
