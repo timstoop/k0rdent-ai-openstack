@@ -8,7 +8,9 @@
 #     images from MSR. Two sidecars that the platform injects into workloads
 #     come from other registries and are allowed by repository: the Knative
 #     queue proxy and the oauth2-proxy of Run:ai's tool URLs. System
-#     namespaces are not covered;
+#     namespaces are not covered. Images from MSR's proxy-cache project
+#     (msr_proxy_cache_project) are refused, because that project serves
+#     whatever exists on Docker Hub;
 #   - every Run:ai project namespace (label runai/queue) gets a NetworkPolicy
 #     that blocks all egress except DNS, MSR, the Run:ai ingress and Run:ai's
 #     session Redis. Images are pulled by the kubelet, not by the Pods, so the
@@ -33,6 +35,14 @@ locals {
     "quay.io/oauth2-proxy/oauth2-proxy@",
     "quay.io/oauth2-proxy/oauth2-proxy:",
   ]
+
+  # Prefixes that are refused although they are on the allowed registry: the
+  # proxy-cache project, which serves whatever exists on Docker Hub.
+  runai_denied_image_prefixes = var.msr_proxy_cache_project == "" ? [] : ["${local.msr_fqdn}/${var.msr_proxy_cache_project}/"]
+
+  # One term per container list: every image starts with an allowed prefix and
+  # with no denied prefix.
+  runai_image_rule = "variables.allowed.exists(p, c.image.startsWith(p)) && !variables.denied.exists(p, c.image.startsWith(p))"
 
   runai_restrict_manifests = {
     "rbac.yaml" = yamlencode({
@@ -99,14 +109,17 @@ locals {
           variables = [{
             name       = "allowed"
             expression = "[${join(", ", [for p in local.runai_allowed_image_prefixes : "'${p}'"])}]"
+            }, {
+            name       = "denied"
+            expression = "[${join(", ", [for p in local.runai_denied_image_prefixes : "'${p}'"])}]"
           }]
           validations = [{
             expression = join(" && ", [
-              "object.spec.containers.all(c, variables.allowed.exists(p, c.image.startsWith(p)))",
-              "(!has(object.spec.initContainers) || object.spec.initContainers.all(c, variables.allowed.exists(p, c.image.startsWith(p))))",
-              "(!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, variables.allowed.exists(p, c.image.startsWith(p))))",
+              "object.spec.containers.all(c, ${local.runai_image_rule})",
+              "(!has(object.spec.initContainers) || object.spec.initContainers.all(c, ${local.runai_image_rule}))",
+              "(!has(object.spec.ephemeralContainers) || object.spec.ephemeralContainers.all(c, ${local.runai_image_rule}))",
             ])
-            message = "images in a Run:ai project namespace must come from ${local.msr_fqdn}"
+            message = var.msr_proxy_cache_project == "" ? "images in a Run:ai project namespace must come from ${local.msr_fqdn}" : "images in a Run:ai project namespace must come from ${local.msr_fqdn}, and not from its proxy-cache project ${var.msr_proxy_cache_project}"
           }]
         }
       }),

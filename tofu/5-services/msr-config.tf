@@ -81,6 +81,81 @@ locals {
     echo "runai content trust (cosign): ${var.msr_runai_content_trust}"
   EOT
 
+  # A proxy-cache project for Docker Hub: MSR fetches an image from Docker Hub
+  # on the first pull and serves it from its own storage afterwards. The
+  # endpoint is anonymous. The project is private, has a storage quota, and
+  # the listed users get the Guest role (pull only). Harbor adds a 7-day tag
+  # retention rule to a new proxy-cache project by itself. MSR cannot limit
+  # which upstream repositories such a project fetches, so the admission
+  # policy in runai-restrict.tf refuses images from it.
+  msr_proxy_cache_script = <<-EOT
+    set -eu
+    printf 'machine msr-harbor-core login admin password %s\n' "$HARBOR_ADMIN_PASSWORD" > /work/netrc
+    api=http://msr-harbor-core/api/v2.0
+    p='${var.msr_proxy_cache_project}'
+    bytes=${var.msr_proxy_cache_quota_gib * 1024 * 1024 * 1024}
+    c() { curl -sS --netrc-file /work/netrc -H 'Content-Type: application/json' "$@"; }
+    i=0
+    until c -f -o /dev/null "$api/projects/library"; do
+      i=$((i + 1)); [ "$i" -lt 90 ] || exit 1; sleep 10
+    done
+    code=$(c -o /dev/null -w '%%{http_code}' -X POST \
+      -d '{"name":"docker-hub","type":"docker-hub","url":"https://hub.docker.com","insecure":false}' "$api/registries")
+    echo "registry endpoint docker-hub: $code"
+    case "$code" in 201|409) ;; *) exit 1 ;; esac
+    rid=$(c "$api/registries?q=name%3Ddocker-hub" | grep -o '"id":[0-9]*' | head -1 | cut -d: -f2)
+    [ -n "$rid" ] || { echo "registry endpoint id not found"; exit 1; }
+    code=$(c -o /dev/null -w '%%{http_code}' -X POST \
+      -d "{\"project_name\":\"$p\",\"registry_id\":$rid,\"metadata\":{\"public\":\"false\"},\"storage_limit\":$bytes}" "$api/projects")
+    echo "project $p: $code"
+    case "$code" in 201|409) ;; *) exit 1 ;; esac
+    c "$api/projects/$p" > /work/project.json
+    grep -q "\"registry_id\":$rid" /work/project.json || { echo "project $p exists but is not a proxy cache for docker-hub"; exit 1; }
+    pid=$(grep -o '"project_id":[0-9]*' /work/project.json | head -1 | cut -d: -f2)
+    qid=$(c "$api/quotas?reference=project&reference_id=$pid" | grep -o '"id":[0-9]*' | head -1 | cut -d: -f2)
+    [ -n "$qid" ] || { echo "quota id not found"; exit 1; }
+    code=$(c -o /dev/null -w '%%{http_code}' -X PUT -d "{\"hard\":{\"storage\":$bytes}}" "$api/quotas/$qid")
+    echo "quota $bytes bytes: $code"
+    [ "$code" = 200 ]
+    c "$api/quotas/$qid" | grep -q "\"storage\":$bytes" || { echo "quota not set"; exit 1; }
+    for u in ${join(" ", var.msr_proxy_cache_guests)}; do
+      code=$(c -o /dev/null -w '%%{http_code}' -X POST \
+        -d "{\"role_id\":3,\"member_user\":{\"username\":\"$u\"}}" "$api/projects/$p/members")
+      echo "guest $u: $code"
+      case "$code" in 201|409) ;; *) exit 1 ;; esac
+    done
+    echo "proxy cache $p ready"
+  EOT
+
+  # A schedule for garbage collection, which is what frees the space of
+  # deleted and expired images; without one MSR never frees anything.
+  # Untagged artifacts are kept. The cron has six fields, seconds first, in UTC.
+  msr_gc_schedule_script = <<-EOT
+    set -eu
+    printf 'machine msr-harbor-core login admin password %s\n' "$HARBOR_ADMIN_PASSWORD" > /work/netrc
+    url=http://msr-harbor-core/api/v2.0/system/gc/schedule
+    body='{"schedule":{"type":"Custom","cron":"${var.msr_gc_cron}"},"parameters":{"delete_untagged":false}}'
+    c() { curl -sS --netrc-file /work/netrc -H 'Content-Type: application/json' "$@"; }
+    i=0
+    until c -f -o /dev/null "http://msr-harbor-core/api/v2.0/projects/library"; do
+      i=$((i + 1)); [ "$i" -lt 90 ] || exit 1; sleep 10
+    done
+    code=$(c -o /dev/null -w '%%{http_code}' -X POST -d "$body" "$url")
+    case "$code" in 201) ;; *) code=$(c -o /dev/null -w '%%{http_code}' -X PUT -d "$body" "$url") ;; esac
+    echo "garbage collection schedule: $code"
+    case "$code" in 200|201) ;; *) exit 1 ;; esac
+    c "$url" | grep -q '"cron":"${var.msr_gc_cron}"' || { echo "schedule not set"; exit 1; }
+    echo "garbage collection schedule set: ${var.msr_gc_cron}"
+  EOT
+
+  # Optional Jobs, each present only when its variable is set.
+  msr_optional_scripts = {
+    for k, v in {
+      "proxy-cache" = { on = var.msr_proxy_cache_project != "", script = local.msr_proxy_cache_script }
+      "gc-schedule" = { on = var.msr_gc_cron != "", script = local.msr_gc_schedule_script }
+    } : k => v.script if v.on
+  }
+
   msr_config_job = {
     backoffLimit          = 5
     activeDeadlineSeconds = 3600
@@ -201,7 +276,33 @@ resource "kubernetes_secret_v1" "msr_config" {
     namespace = var.k0rdent_namespace
   }
   type = "addons.projectsveltos.io/cluster-profile"
-  data = local.msr_config_manifests
+  data = merge(local.msr_config_manifests, {
+    for k, script in local.msr_optional_scripts : "${k}.yaml" => yamlencode({
+      apiVersion = "batch/v1"
+      kind       = "Job"
+      metadata   = { name = "msr-${k}-${substr(sha1(script), 0, 6)}", namespace = "msr" }
+      spec = merge(local.msr_config_job, {
+        template = {
+          spec = {
+            restartPolicy   = "OnFailure"
+            securityContext = local.msr_config_pod_security
+            containers = [{
+              name    = k
+              image   = var.msr_config_image
+              command = ["sh", "-c", script]
+              env = [{
+                name      = "HARBOR_ADMIN_PASSWORD"
+                valueFrom = { secretKeyRef = { name = "msr-admin", key = "HARBOR_ADMIN_PASSWORD" } }
+              }]
+              securityContext = local.msr_config_container_security
+              volumeMounts    = [{ name = "work", mountPath = "/work" }]
+            }]
+            volumes = [{ name = "work", emptyDir = { medium = "Memory", sizeLimit = "1Mi" } }]
+          }
+        }
+      })
+    })
+  })
 }
 
 resource "kubernetes_manifest" "msr_config_template" {
