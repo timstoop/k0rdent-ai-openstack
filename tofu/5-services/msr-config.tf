@@ -144,7 +144,7 @@ locals {
     case "$code" in 201) ;; *) code=$(c -o /dev/null -w '%%{http_code}' -X PUT -d "$body" "$url") ;; esac
     echo "garbage collection schedule: $code"
     case "$code" in 200|201) ;; *) exit 1 ;; esac
-    c "$url" | grep -q '"cron":"${var.msr_gc_cron}"' || { echo "schedule not set"; exit 1; }
+    c "$url" | grep -qF '"cron":"${var.msr_gc_cron}"' || { echo "schedule not set"; exit 1; }
     echo "garbage collection schedule set: ${var.msr_gc_cron}"
   EOT
 
