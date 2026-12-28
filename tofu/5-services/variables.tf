@@ -181,6 +181,17 @@ variable "runai_admin_password" {
   }
 }
 
+variable "runai_registry_policy_action" {
+  description = "Action of the policy that limits Pods in Run:ai project namespaces to images from MSR (runai-restrict.tf): Audit reports violations, Deny refuses the Pod."
+  type        = string
+  default     = "Audit"
+
+  validation {
+    condition     = contains(["Audit", "Deny"], var.runai_registry_policy_action)
+    error_message = "runai_registry_policy_action must be Audit or Deny."
+  }
+}
+
 variable "runai_thanos_size" {
   description = "Volume size of the control plane's Thanos receiver (chart default 100Gi)."
   type        = string
