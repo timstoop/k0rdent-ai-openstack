@@ -133,6 +133,12 @@ variable "msr_config_image" {
   default     = "quay.io/curl/curl:8.11.1"
 }
 
+variable "msr_runai_content_trust" {
+  description = "Cosign content trust on the MSR project runai (msr-config.tf): true makes MSR refuse to serve unsigned artifacts from that project. Switch it on only when every image in the project is signed."
+  type        = bool
+  default     = false
+}
+
 variable "hosted_cluster_name" {
   description = "Name of the hosted-control-plane child cluster (tofu/4-children), which gets the registry trust."
   type        = string

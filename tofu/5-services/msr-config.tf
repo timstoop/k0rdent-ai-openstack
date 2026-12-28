@@ -62,6 +62,25 @@ locals {
     [ "$code" = 200 ]
   EOT
 
+  # Content trust on the project runai: MSR then refuses to serve an artifact
+  # from it that has no Cosign signature (Harbor: "deployment security",
+  # enable_content_trust_cosign). Every image in the project must be signed
+  # before this is switched on, also a base image that a later build pulls
+  # from MSR. Off sets it back, so the variable is the single source.
+  msr_content_trust_script = <<-EOT
+    set -eu
+    printf 'machine msr-harbor-core login admin password %s\n' "$HARBOR_ADMIN_PASSWORD" > /work/netrc
+    url=http://msr-harbor-core/api/v2.0/projects/runai
+    i=0
+    until curl -fsS --netrc-file /work/netrc -o /dev/null "$url"; do
+      i=$((i + 1)); [ "$i" -lt 90 ] || exit 1; sleep 10
+    done
+    curl -fsS --netrc-file /work/netrc -X PUT -H 'Content-Type: application/json' \
+      -d '{"metadata":{"public":"false","enable_content_trust_cosign":"${var.msr_runai_content_trust}"}}' "$url"
+    curl -fsS --netrc-file /work/netrc "$url" | grep -q '"enable_content_trust_cosign":"${var.msr_runai_content_trust}"'
+    echo "runai content trust (cosign): ${var.msr_runai_content_trust}"
+  EOT
+
   msr_config_job = {
     backoffLimit          = 5
     activeDeadlineSeconds = 3600
@@ -105,6 +124,31 @@ locals {
                   valueFrom = { secretKeyRef = { name = "msr-runai-robot", key = "secret" } }
                 },
               ]
+              securityContext = local.msr_config_container_security
+              volumeMounts    = [{ name = "work", mountPath = "/work" }]
+            }]
+            volumes = [{ name = "work", emptyDir = { medium = "Memory", sizeLimit = "1Mi" } }]
+          }
+        }
+      })
+    })
+    "runai-content-trust.yaml" = yamlencode({
+      apiVersion = "batch/v1"
+      kind       = "Job"
+      metadata   = { name = "msr-runai-content-trust-${substr(sha1(local.msr_content_trust_script), 0, 6)}", namespace = "msr" }
+      spec = merge(local.msr_config_job, {
+        template = {
+          spec = {
+            restartPolicy   = "OnFailure"
+            securityContext = local.msr_config_pod_security
+            containers = [{
+              name    = "runai-content-trust"
+              image   = var.msr_config_image
+              command = ["sh", "-c", local.msr_content_trust_script]
+              env = [{
+                name      = "HARBOR_ADMIN_PASSWORD"
+                valueFrom = { secretKeyRef = { name = "msr-admin", key = "HARBOR_ADMIN_PASSWORD" } }
+              }]
               securityContext = local.msr_config_container_security
               volumeMounts    = [{ name = "work", mountPath = "/work" }]
             }]
